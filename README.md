@@ -1,1 +1,63 @@
-# saboriman_note
+# 松间笔记 · saboriman_note
+
+单站点、自托管 Markdown 编辑器。使用 Node.js、原生浏览器 JavaScript 和本地 Vditor 4。普通文件直接保存在笔记目录，无需数据库。建议先用笔记副本试运行。
+
+## 在本机运行
+
+在项目目录打开终端，使用 Node.js 22.12 或更新的 22.x 版本。
+
+```powershell
+npm.cmd ci
+node server.mjs hash-password
+npm.cmd start
+```
+
+第二步在终端输入两次至少 12 位的站点密码，输入时不显示字符。只需初始化一次，命令不会覆盖已有哈希。请限制 secrets 目录访问权限。打开 http://127.0.0.1:8080 ，地址必须与 PUBLIC_ORIGIN 一致。默认自动创建 notes 目录，放入 UTF-8 编码的 .md 或 .markdown 后刷新。若需指定已有目录，在启动前设置 `$env:NOTES_ROOT='D:\笔记副本'`。不要把源码目录或 secrets 放进笔记根目录。
+
+## Docker Compose
+
+在 Linux 上使用本地文件系统。确保运行用户 UID 1000 能写入 notes 和初始化密码时的 secrets。
+
+```sh
+mkdir -p notes secrets
+chmod 700 secrets
+docker compose build
+docker run --rm -it -v "$PWD/secrets:/out" local/saboriman-note node server.mjs hash-password --output /out/login_hash
+docker compose up -d
+```
+
+已有 secrets/login_hash 时跳过生成步骤。默认端口仅绑定回环地址。要远程使用，请先配置 HTTPS 反向代理，将请求转发到 127.0.0.1:8080，在项目 .env 中设置 `PUBLIC_ORIGIN=https://notes.example.org`（替换为实际域名，不含末尾斜杠）后执行 docker compose up -d。代理需保留 Origin，允许编辑请求体至 31 MiB，不记录正文、Cookie 或请求凭据。站点只有一个共享密码，所有登录者都能改写全部普通笔记。当前限流按直连地址计数，代理后的用户共用额度。
+
+## 编辑与加密
+
+- 选择目录后新建，点击“全部笔记”返回根目录。无扩展名自动补 .md。筛选只查已加载名称。支持即时渲染、所见即所得、分屏、标题大纲和深色外观。
+- 停止输入约 1.5 秒后保存，Ctrl/Cmd+S 立即保存。遇到版本冲突可查看服务器内容，在下方手动合并。统一换行和 BOM 保留，Vditor 在编辑时可能规范化 Markdown。单篇上限 5 MiB。
+- 新建时勾选设置密码，或选择现有文件或目录后点击加密。转换前备份并暂停其他写入。加密成功后删除原明文，无法清除历史备份、快照或 SSD 残留。独立密码无法找回。外层名称可见，单文件存成 .age，目录存成 .tar.age，每次保存重写整个容器。目录只接受 Markdown 和子目录，最多 1000 项、32 MiB。内部条目继承密码。当前标签页一次解锁一个入口，空闲 15 分钟或累计 2 小时后锁定。上锁前务必确认已保存，强制锁定会丢弃未保存内容。
+- 停服后备份整个 notes（含 .vditor-internal）和 secrets。转换异常时保留整个目录，先复制备份再启动恢复。检测到不一致会拒绝操作，需人工核对原件和密文。勿手动清理事务目录。
+
+## 可选 PicHost
+
+在 compose.yaml 的 environment 下增加以下配置。令牌写入 secrets/pichost_token，限制读取权限。默认期望成功响应为 HTTP 2xx 和 JSON 对象，含 url，若存在 success 则不能为 false。
+
+```yaml
+PICHOST_UPLOAD_URL: https://upload.example.org/upload
+PICHOST_TOKEN_FILE: /run/secrets/pichost_token
+PICHOST_IMAGE_HOSTS: img.example.org
+PICHOST_AUTH_HEADER: Authorization
+PICHOST_AUTH_SCHEME: Bearer
+PICHOST_FILE_FIELD: file
+PICHOST_URL_POINTER: /url
+```
+
+替换为实例参数。只允许配置的 HTTPS 图片域名，多个主机用逗号分隔。每批最多 5 张，每张最多 10 MiB、2500 万像素。静态 PNG、JPEG、WebP 转为 WebP 上传。私密文档默认禁止上传，开启 ALLOW_PRIVATE_UPLOAD 后须逐批确认，图床上的图片为明文。超时先检查图床再重试。
+
+## 测试与运行边界
+
+```powershell
+$env:CHROME='C:\Program Files\Google\Chrome\Application\chrome.exe'
+npm.cmd test
+```
+
+未设置 CHROME 时跳过浏览器测试。测试使用临时目录，浏览器测试占用本机 18943 端口。图床测试使用模拟请求。
+
+采用单进程串行文件操作，Docker 通过 flock 独占目录，直接运行时请确保仅一个实例。目录按层加载，无分页。路径检查使用 lstat、文件标识、设备和链接检查，未实现 Linux openat2。仅使用可信的本地挂载目录，不允许其他进程同时替换目录、链接或文件。Windows 供本地试用，新建使用独占复制，不具备 Linux 同等的断电持久性保证。请勿直接暴露到公网或导入不可信 Markdown。上线前需要在目标环境验证容器、备份恢复、断电、空间不足、预览安全和真实图床。

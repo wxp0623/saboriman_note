@@ -1,0 +1,242 @@
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+import { hash, verify } from "@node-rs/argon2";
+
+import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
+const env = process.env,
+  port = Number(env.PORT || 8080),
+  origin = env.PUBLIC_ORIGIN || "http://127.0.0.1:" + port;
+const hashFile = env.LOGIN_HASH_FILE || "secrets/login_hash";
+if (process.argv[2] === "healthcheck")
+  process.exit(
+    (await fetch("http://127.0.0.1:" + port + "/health")).ok ? 0 : 1,
+  );
+if (process.argv[2] === "hash-password") {
+  if (hashFile === "secrets/login_hash" && !fs.existsSync("secrets"))
+    fs.mkdirSync("secrets", { mode: 0o700 });
+  if (!process.stdin.isTTY) throw Error("需要交互终端");
+  const rl = createInterface({
+    input: process.stdin,
+    output: new Writable({
+      write(c, e, done) {
+        done();
+      },
+    }),
+    terminal: true,
+  });
+  console.log("输入站点密码（至少 12 位，无回显）");
+  const pw = await rl.question("");
+  console.log("再次输入密码");
+  if (pw.length < 12 || pw !== (await rl.question("")))
+    throw Error("密码太短或不一致");
+  rl.close();
+  fs.writeFileSync(
+    process.argv[3] === "--output" ? process.argv[4] : hashFile,
+    await hash(pw, {
+      memoryCost: 65536,
+      timeCost: 3,
+      parallelism: 1,
+      algorithm: 2,
+    }),
+    { flag: "wx", mode: 0o600 },
+  );
+  process.exit(0);
+}
+if (!env.NOTES_ROOT && !fs.existsSync("notes"))
+  fs.mkdirSync("notes", { mode: 0o700 });
+const { operate, check, recover } = await import("./storage.mjs");
+const secret = fs.readFileSync(hashFile, "utf8").trim();
+check(/^\$argon2id\$v=19\$m=65536,t=3,p=1\$[\w+/]+\$[\w+/]+$/.test(secret));
+const secure = origin.startsWith("https://");
+check(
+  new URL(origin).origin === origin &&
+    (secure || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)),
+);
+recover();
+const { hosts, upload, privateUpload, sendImage } =
+  await import("./images.mjs");
+const sessions = new Map(),
+  attempts = new Map(),
+  id = () => randomBytes(32).toString("hex");
+function prune() {
+  const now = Date.now();
+  for (const [k, s] of sessions) {
+    if (s.until <= now) sessions.delete(k);
+    for (const [t, g] of s.keys) if (g.until <= now) s.keys.delete(t);
+  }
+  for (const [k, a] of attempts) if (a.end <= now) attempts.delete(k);
+}
+setInterval(prune, 30000).unref();
+let queue = Promise.resolve();
+function serial(fn) {
+  const result = queue.then(fn);
+  queue = result.catch(() => {});
+  return result;
+}
+async function api(req, res, op, q, file) {
+  prune();
+  const sid = req.headers.cookie?.match(/(?:^|; )note=([a-f0-9]{64})/)?.[1],
+    s = sessions.get(sid);
+  const cookie = (value, extra = "") =>
+    res.setHeader(
+      "Set-Cookie",
+      "note=" +
+        value +
+        "; HttpOnly; SameSite=Strict; Path=/" +
+        (secure ? "; Secure" : "") +
+        extra,
+    );
+  const info = (x) => ({
+    csrfToken: x.csrf,
+    upload,
+    privateUpload,
+    expiresAt: x.until,
+  });
+  if (op === "session" && req.method === "GET") {
+    check(s, 401);
+    return info(s);
+  }
+  check(req.headers.origin === origin, 403, "请检查 PUBLIC_ORIGIN");
+  if (req.method === "PUT" && op === "files") op = "save";
+  else check(req.method === "POST" && op !== "save", 405);
+  if (op !== "login") {
+    check(s, 401, "请重新登录");
+    check(s.csrf === req.headers["x-csrf-token"], 403);
+    s.until = Math.min(s.end, Date.now() + 1800000);
+  }
+  const rate = req.socket.remoteAddress + op;
+  if (["login", "unlock"].includes(op)) {
+    const a = attempts.get(rate) || { count: 0, end: Date.now() + 300000 };
+    if (a.count >= 5) {
+      res.setHeader("Retry-After", "300");
+      check(false, 429, "尝试过多，请稍后重试");
+    }
+    a.count++;
+    attempts.set(rate, a);
+    check(typeof q.password === "string" && q.password.length <= 1024);
+  }
+  if (op === "login") {
+    check(await verify(secret, q.password), 401, "站点密码错误");
+    const key = id(),
+      session = {
+        csrf: id(),
+        keys: new Map(),
+        until: Date.now() + 1800000,
+        end: Date.now() + 43200000,
+      };
+    sessions.delete(sid);
+    sessions.set(key, session);
+    cookie(key);
+    attempts.delete(rate);
+    return info(session);
+  }
+  if (op === "logout") {
+    sessions.delete(sid);
+    cookie("", "; Max-Age=0");
+    return {};
+  }
+  if (op === "lock") {
+    for (const [k, g] of s.keys) if (g.path === q.path) s.keys.delete(k);
+    return {};
+  }
+  const token = req.headers["x-unlock-token"];
+  if (op === "check") {
+    check(s.keys.has(token), 423);
+    return {};
+  }
+  if (op === "touch") {
+    const g = s.keys.get(token);
+    check(g, 423);
+    g.until = Math.min(g.end, Date.now() + 900000);
+    return { until: g.until };
+  }
+  recover();
+  const result = await operate(op, q, s, token, req.headers["if-match"]);
+  if (op === "unlock") attempts.delete(rate);
+  if (op === "images") {
+    check(!result || (privateUpload && q.confirm === "yes"), 403);
+    return { image: file };
+  }
+  if (result.etag) res.setHeader("ETag", result.etag);
+  return result;
+}
+const server = http.createServer(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; img-src 'self' blob: data: " +
+      hosts.map((h) => "https://" + h).join(" "),
+  );
+  try {
+    const route = req.url.split("?")[0];
+    if (route === "/health") return res.end("ok");
+    if (route.startsWith("/api/v1/")) {
+      res.setHeader("Content-Type", "application/json");
+      const op = route.slice(8),
+        chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        check(size <= (op === "images" ? 11 : 31) * 1048576, 413);
+        chunks.push(chunk);
+      }
+      let q = {},
+        file;
+      try {
+        const body = Buffer.concat(chunks);
+        if (op === "images") {
+          const form = await new Response(body, {
+            headers: { "content-type": req.headers["content-type"] },
+          }).formData();
+          q = Object.fromEntries(form);
+          file = q.file;
+        } else if (size) q = JSON.parse(body);
+        check(q && typeof q === "object");
+      } catch {
+        check(false);
+      }
+      let result = await serial(() => api(req, res, op, q, file));
+      if (op === "images") result = await sendImage(result.image);
+      return res.end(JSON.stringify(result));
+    }
+    const assets = {
+      "/": "public/index.html",
+      "/app.js": "public/app.js",
+      "/style.css": "public/style.css",
+      "/icons.js": "node_modules/lucide/dist/umd/lucide.min.js",
+      "/clean.js": "node_modules/dompurify/dist/purify.min.js",
+    };
+    const f = Object.hasOwn(assets, route)
+      ? assets[route]
+      : /^\/vditor\/dist\/[\w./-]+$/.test(route) && !route.includes("..")
+        ? "node_modules" + route
+        : null;
+    check(f && fs.existsSync(f) && fs.statSync(f).isFile(), 404);
+    res.setHeader(
+      "Content-Type",
+      {
+        ".html": "text/html; charset=utf-8",
+        ".css": "text/css",
+        ".js": "text/javascript",
+        ".svg": "image/svg+xml",
+        ".woff2": "font/woff2",
+      }[path.extname(f)] || "application/octet-stream",
+    );
+    res.end(fs.readFileSync(f));
+  } catch (e) {
+    res.statusCode =
+      e.status || { EEXIST: 409, ENOENT: 404, ENOSPC: 507 }[e.code] || 500;
+    res.end(
+      JSON.stringify({
+        message: e.status ? e.message : "操作失败，请检查文件、空间和权限",
+      }),
+    );
+  }
+});
+server.listen(port, env.BIND_HOST || "127.0.0.1");
+process.on("SIGTERM", () => server.close());

@@ -1,0 +1,19 @@
+{
+  "dependencies": {
+    "@node-rs/argon2": "2.2.2",
+    "age-encryption": "0.4.0",
+    "dompurify": "3.5.2",
+    "lucide": "1.96.0",
+    "sharp": "0.35.6",
+    "tar-stream": "3.3.0",
+    "vditor": "4.0.1"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1",
+    "prettier": "3.10.3"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test.mjs"
+  }
+}

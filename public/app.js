@@ -1,0 +1,608 @@
+const $ = (s) => document.querySelector(s),
+  hide = (s, h = true) => ($(s).hidden = h),
+  icons = () => lucide.createIcons();
+const channel = new BroadcastChannel("notes"),
+  mobile = () => innerWidth <= 760;
+let auth,
+  grant,
+  doc,
+  editor,
+  selected = "",
+  parent = "",
+  dirty = false,
+  rev = 0,
+  pending,
+  timer,
+  toastTimer,
+  ready = false,
+  active = false,
+  epoch = 0;
+const tree = new Map(),
+  inside = (p) => grant && (p === grant.path || p.startsWith(grant.path + "/"));
+const status = (t) => ($("#status").textContent = t);
+function tell(t) {
+  clearTimeout(toastTimer);
+  $("#toast").textContent = t;
+  hide("#toast", false);
+  toastTimer = setTimeout(() => hide("#toast"), 5000);
+}
+function run(fn) {
+  return async (e) => {
+    try {
+      await fn(e);
+    } catch (err) {
+      tell(err.message);
+    }
+  };
+}
+async function api(op, data, tag) {
+  const headers = {
+    "X-CSRF-Token": auth?.csrfToken || "",
+    "X-Unlock-Token": grant?.token || "",
+  };
+  if (tag) headers["If-Match"] = tag;
+  if (data && !(data instanceof FormData))
+    headers["Content-Type"] = "application/json";
+  const response = await fetch("/api/v1/" + op, {
+    method: tag && op === "files" ? "PUT" : data ? "POST" : "GET",
+    headers,
+    body: data instanceof FormData ? data : JSON.stringify(data),
+  });
+  const out = await response.json();
+  if (!response.ok) {
+    if (response.status === 401 && auth) reset();
+    if (response.status === 423 && headers["X-Unlock-Token"] === grant?.token)
+      clearPrivate();
+    throw Object.assign(Error(out.message), { code: response.status });
+  }
+  return out;
+}
+function modal(title, text, fields = "", submit) {
+  const dialog = $("dialog");
+  $("#modal h2").textContent = title;
+  $("#modal p").textContent = text;
+  $("#fields").innerHTML = fields;
+  $("#modal small").textContent = "";
+  $("#cancel").onclick = () => dialog.close();
+  $("#modal").onsubmit = async (e) => {
+    e.preventDefault();
+    const b = $("#modal .primary");
+    b.disabled = true;
+    try {
+      const form = Object.fromEntries(new FormData(e.target));
+      if (
+        form.encrypt &&
+        (!form.password ||
+          form.password.length < 12 ||
+          form.password !== form.repeat)
+      )
+        throw Error("密码至少 12 位，两次输入需一致");
+      await submit(form);
+      dialog.close();
+    } catch (err) {
+      $("#modal small").textContent = err.message;
+    } finally {
+      b.disabled = false;
+    }
+  };
+  dialog.onclose = () => {
+    $("#fields").replaceChildren();
+    $("#modal").onsubmit = null;
+    $("#modal p").textContent = "";
+  };
+  dialog.showModal();
+}
+function destroy() {
+  clearTimeout(timer);
+  epoch++;
+  ready = false;
+  dirty = false;
+  doc = null;
+  const iconScript = $("#vditorIconScript");
+  editor?.destroy();
+  if (iconScript && !iconScript.isConnected) document.head.append(iconScript);
+  editor = null;
+  $("#editor").replaceChildren();
+  hide("#editor");
+  hide("#blank", false);
+  hide("#merge");
+  hide("#discard");
+  $("#stats").textContent = "";
+  status("就绪");
+}
+function clearPrivate() {
+  if (!grant) return;
+  $("dialog").close();
+  if (inside(doc?.path || "")) destroy();
+  for (const k of tree.keys()) if (inside(k)) tree.delete(k);
+  grant = null;
+  selected = parent = "";
+  $("#filter").value = "";
+  render();
+  if (!doc) status("已锁定");
+}
+function reset() {
+  $("#filter").value = "";
+  $("#error").textContent = "";
+  auth = null;
+  grant = null;
+  destroy();
+  tree.clear();
+  $("dialog").close();
+  selected = parent = "";
+  render();
+  hide("main");
+  hide("#login", false);
+  $("#password").value = "";
+}
+function render() {
+  const nav = $("nav"),
+    filter = $("#filter").value.toLowerCase();
+  nav.replaceChildren();
+  function walk(p, depth) {
+    for (const item of tree.get(p) || []) {
+      const unlocked = inside(item.path),
+        expanded = tree.has(item.path);
+      if (item.name.toLowerCase().includes(filter)) {
+        const b = document.createElement("button"),
+          span = document.createElement("span"),
+          icon = document.createElement("i");
+        icon.dataset.lucide = item.encrypted
+          ? unlocked
+            ? "lock-open"
+            : "lock"
+          : item.dir
+            ? expanded
+              ? "folder-open"
+              : "folder"
+            : "file-text";
+        span.textContent = item.name + (item.conflict ? " (冲突)" : "");
+        b.disabled = !!item.conflict;
+        b.title = item.path;
+        b.append(icon, span);
+        b.style.paddingLeft = 10 + (filter ? 0 : depth * 14) + "px";
+        b.classList.toggle("selected", item.path === selected);
+        b.onclick = run(() => choose(item));
+        nav.append(b);
+      }
+      if (expanded) walk(item.path, depth + 1);
+    }
+  }
+  walk("", 0);
+  icons();
+  $("#crumb").textContent = doc?.path || selected || "全部笔记";
+  hide("#lock", !grant);
+  hide("#protect", !selected || !!inside(selected));
+  $("#protect").title = "加密 " + selected;
+  $("#save").disabled = !doc;
+  $("#outline").disabled = !doc;
+}
+async function load(path) {
+  const g = grant,
+    r = await api("tree", { path });
+  if (g !== grant || !auth) return;
+  tree.set(path, r.items);
+  if (inside(path)) grant.etag = r.etag;
+}
+async function refresh() {
+  tree.clear();
+  await load("");
+  let p = "";
+  for (const n of parent.split("/").filter(Boolean)) {
+    p = p ? p + "/" + n : n;
+    await load(p);
+  }
+  render();
+}
+async function lock() {
+  if (!grant) return;
+  await save();
+  const path = grant.path;
+  await api("lock", { path });
+  clearPrivate();
+  channel.postMessage(path);
+}
+async function choose(item) {
+  await save();
+  const p = item.path;
+  if (item.encrypted && !inside(p)) {
+    return modal(
+      "解锁",
+      p,
+      '<input name="password" type="password" required placeholder="独立密码">',
+      async (form) => {
+        const result = await api("unlock", { path: p, ...form });
+        if (grant) await lock();
+        grant = { ...result, path: p, until: Date.now() + 900000 };
+        await choose(item);
+      },
+    );
+  }
+  if (item.dir) {
+    if (tree.has(p)) {
+      for (const k of tree.keys())
+        if (k === p || k.startsWith(p + "/")) tree.delete(k);
+    } else await load(p);
+    parent = selected = p;
+  } else {
+    const generation = epoch;
+    const data = await api("read", { path: p });
+    if (epoch !== generation) return;
+    await save();
+    destroy();
+    doc = { path: p, ...data };
+    selected = p;
+    parent = p.split("/").slice(0, -1).join("/");
+    if (mobile()) $("main").classList.add("closed");
+    mount();
+  }
+  render();
+}
+function create(dir) {
+  const priv = inside(parent);
+  modal(
+    dir ? "新建目录" : "新建文档",
+    "位置 /" + parent + (priv ? " · 继承目录密码" : ""),
+    '<input name="name" required placeholder="名称">' +
+      (priv
+        ? ""
+        : '<label><input type="checkbox" name="encrypt"> 设置密码</label>' +
+          passwordFields),
+    async (form) => {
+      await save();
+      const item = await api(
+        dir ? "folders" : "files",
+        {
+          name: form.name,
+          parent,
+          password: form.encrypt ? form.password : undefined,
+        },
+        priv ? grant.etag : null,
+      );
+      if (priv) {
+        grant.etag = item.etag;
+        if (inside(doc?.path || "")) doc.etag = item.etag;
+      }
+      await load(parent);
+      render();
+      if (!item.encrypted) await choose(item);
+    },
+  );
+  if (!priv) passwordToggle();
+}
+const passwordFields =
+  '<section hidden id="pw"><input name="password" type="password" autocomplete="new-password" placeholder="独立密码，至少 12 位"><input name="repeat" type="password" autocomplete="new-password" placeholder="再次输入密码">遗忘后无法恢复，请妥善保管。</section>';
+function passwordToggle() {
+  $("[name=encrypt]").onchange = (e) => hide("#pw", !e.target.checked);
+}
+$("#protect").onclick = run(async () => {
+  await save();
+  const path = selected,
+    info = await api("encrypt/inspect", { path });
+  modal(
+    "加密 " + path,
+    info.count +
+      " 项，共 " +
+      info.size +
+      " 字节。请先备份并暂停外部写入。转换后将删除原明文。",
+    '<input type="hidden" name="encrypt" value="yes">' + passwordFields,
+    async (form) => {
+      await api("encrypt", {
+        path,
+        password: form.password,
+        digest: info.digest,
+      });
+      if (doc?.path === path || doc?.path.startsWith(path + "/")) destroy();
+      selected = "";
+      parent = path.split("/").slice(0, -1).join("/");
+      await refresh();
+    },
+  );
+  hide("#pw", false);
+});
+function stats() {
+  $("#stats").textContent =
+    "UTF-8 · " +
+    doc.newline +
+    " · " +
+    editor.getValue().replace(/\s/g, "").length +
+    " 字";
+}
+$("#editor").addEventListener(
+  "input",
+  (e) => {
+    if (e.target.isContentEditable) changed();
+  },
+  true,
+);
+function changed() {
+  if (!ready) return;
+  dirty = true;
+  rev++;
+  status("已修改");
+  stats();
+  clearTimeout(timer);
+  timer = setTimeout(run(save), 1500);
+}
+async function save() {
+  if (pending) {
+    await pending;
+    return save();
+  }
+  if (!doc || !dirty) return;
+  if (doc.newline === "混合" && !confirm("混合换行将统一为 LF，继续保存？"))
+    throw Error("已取消保存");
+  clearTimeout(timer);
+  const current = doc,
+    version = rev,
+    content = editor.getValue();
+  status("保存中");
+  pending = api("files", { path: doc.path, content }, doc.etag)
+    .then((r) => {
+      if (current !== doc) return;
+      doc.etag = r.etag;
+      if (inside(doc.path)) grant.etag = r.etag;
+      if (doc.newline === "混合") doc.newline = "LF";
+      dirty = version !== rev;
+      status(dirty ? "已修改" : "已保存");
+      hide("#merge");
+      hide("#discard");
+    })
+    .catch((err) => {
+      if (current === doc) {
+        status(err.code === 412 ? "冲突" : "保存失败");
+        hide("#merge", false);
+        hide("#discard", false);
+      }
+      throw err;
+    })
+    .finally(() => (pending = null));
+  await pending;
+  if (dirty) return save();
+}
+$("#merge").onclick = run(async () => {
+  const remote = await api("read", { path: doc.path });
+  modal(
+    "合并修改",
+    "上方为服务器版本，请在下方编辑草稿。确定后使用最新版本保存。",
+    '<textarea readonly></textarea><textarea name="draft"></textarea>',
+    async (form) => {
+      doc.etag = remote.etag;
+      editor.setValue(form.draft);
+      changed();
+      await save();
+    },
+  );
+  $("textarea").value = remote.content;
+  $("[name=draft]").value = editor.getValue();
+});
+$("#discard").onclick = () => {
+  if (confirm("放弃本地修改并关闭文档？")) {
+    destroy();
+    selected = parent;
+    render();
+  }
+};
+async function upload(files) {
+  const target = doc,
+    v = rev,
+    priv = inside(target.path);
+  try {
+    if (!auth.upload || (priv && !auth.privateUpload))
+      throw Error("当前文档未启用图片上传");
+    if (files.length > 5) throw Error("每次最多 5 张图片");
+    if (priv && !confirm("图片将以明文发送到外部图床，继续？")) return null;
+    const selection = window.getSelection(),
+      range = selection.rangeCount
+        ? selection.getRangeAt(0).cloneRange()
+        : null;
+    let links = "";
+    for (const file of files) {
+      if (target !== doc) return null;
+      const form = new FormData();
+      form.append("file", file);
+      form.append("path", target.path);
+      if (priv) form.append("confirm", "yes");
+      const { url } = await api("images", form);
+      links += "![](<" + url + ">)\n";
+    }
+    if (
+      target === doc &&
+      v === rev &&
+      range &&
+      $("#editor").contains(range.startContainer)
+    ) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+      editor.insertValue(links);
+      changed();
+    } else tell("文档已变化，图片已上传但未插入");
+  } catch (e) {
+    tell(e.message);
+  }
+  return null;
+}
+function mount() {
+  hide("#blank");
+  hide("#editor", false);
+  const instance = epoch,
+    dark = document.body.classList.contains("dark");
+  const enabled = auth.upload && (!inside(doc.path) || auth.privateUpload);
+  editor = new Vditor("editor", {
+    height: "100%",
+    cdn: "/vditor",
+    lang: "zh_CN",
+    mode: "ir",
+    theme: dark ? "dark" : "classic",
+    cache: { enable: false },
+    value: doc.content,
+    toolbar: [
+      "headings",
+      "bold",
+      "italic",
+      "strike",
+      "line",
+      "|",
+      "list",
+      "ordered-list",
+      "check",
+      "quote",
+      "code",
+      "inline-code",
+      "link",
+      ...(enabled ? ["upload"] : []),
+      "table",
+      "|",
+      "undo",
+      "redo",
+      "edit-mode",
+      "preview",
+      "fullscreen",
+    ],
+    upload: { handler: upload, accept: "image/png,image/jpeg,image/webp" },
+    preview: {
+      markdown: { sanitize: true },
+      hljs: { enable: false },
+      theme: {
+        current: dark ? "dark" : "light",
+        path: "/vditor/dist/css/content-theme",
+      },
+      transform: (html) =>
+        DOMPurify.sanitize(html, {
+          USE_PROFILES: { html: true },
+          FORBID_TAGS: [
+            "style",
+            "form",
+            "iframe",
+            "object",
+            "embed",
+            "video",
+            "audio",
+            "base",
+            "meta",
+            "link",
+          ],
+          FORBID_ATTR: ["style", "srcset"],
+        }),
+    },
+    outline: { enable: false, position: "right" },
+    input: () => {
+      if (instance === epoch) changed();
+    },
+    after() {
+      if (instance !== epoch) return;
+      ready = true;
+      stats();
+      status("已保存");
+      editor.focus();
+    },
+  });
+}
+$("#outline").onclick = () => {
+  if (ready) {
+    const o = editor.vditor.outline.element;
+    o.style.display = o.style.display === "block" ? "none" : "block";
+    editor.vditor.outline.render(editor.vditor);
+  }
+};
+$("#theme").onclick = () => {
+  const dark = document.body.classList.toggle("dark");
+  editor?.setTheme(dark ? "dark" : "classic", dark ? "dark" : "light");
+};
+$("#menu").onclick = () => $("main").classList.toggle("closed");
+$("article").addEventListener("pointerdown", (e) => {
+  if (mobile() && !e.target.closest("#menu")) $("main").classList.add("closed");
+});
+$("#root").onclick = () => {
+  selected = parent = "";
+  render();
+};
+$("#filter").oninput = render;
+$("#refresh").onclick = run(refresh);
+$("#lock").onclick = run(async () => {
+  if (confirm("上锁 " + grant.path + " 及其全部内容？")) await lock();
+});
+$("#save").onclick = run(save);
+document
+  .querySelectorAll(".new")
+  .forEach((b) => (b.onclick = () => create(false)));
+document
+  .querySelectorAll(".folder")
+  .forEach((b) => (b.onclick = () => create(true)));
+$("#logout").onclick = run(async () => {
+  await save();
+  await api("logout", {});
+  reset();
+  channel.postMessage(null);
+});
+channel.onmessage = ({ data }) => {
+  if (data === null) reset();
+  else if (data === grant?.path) clearPrivate();
+};
+window.onkeydown = (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    run(save)();
+  }
+};
+window.onbeforeunload = (e) => {
+  if (dirty) {
+    e.preventDefault();
+    e.returnValue = true;
+  }
+};
+for (const name of ["keydown", "pointerdown", "input"])
+  document.addEventListener(name, () => (active = true));
+setInterval(async () => {
+  if (!grant) return;
+  const g = grant;
+  if (Date.now() >= g.until) return clearPrivate();
+  if (active && !document.hidden) {
+    active = false;
+    try {
+      const r = await api("touch", {});
+      g.until = r.until;
+    } catch {}
+  }
+  if (g.until - Date.now() < 60000) {
+    tell("即将自动上锁，未保存的更改会丢失");
+    run(save)();
+  }
+}, 10000);
+document.onvisibilitychange = async () => {
+  $("main").style.visibility = "hidden";
+  if (!document.hidden && auth) {
+    try {
+      await api("session");
+      if (grant) {
+        if (Date.now() >= grant.until) clearPrivate();
+        else await api("check", {});
+      }
+    } catch (err) {
+      if (err.code !== 423) reset();
+    }
+  }
+  if (!document.hidden) $("main").style.visibility = "";
+};
+async function start(info) {
+  auth = info;
+  hide("#login");
+  hide("main", false);
+  $("main").classList.toggle("closed", mobile());
+  await refresh();
+}
+$("#eye").onclick = () => {
+  const p = $("#password");
+  p.type = p.type === "password" ? "text" : "password";
+};
+$("#signin").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await start(await api("login", { password: $("#password").value }));
+    $("#password").value = "";
+  } catch (err) {
+    $("#error").textContent = err.message;
+  }
+};
+icons();
+api("session").then(start).catch(reset);

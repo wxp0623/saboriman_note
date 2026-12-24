@@ -1,0 +1,467 @@
+import fs from "node:fs";
+import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { Encrypter, Decrypter } from "age-encryption";
+import tar from "tar-stream";
+import { buffer } from "node:stream/consumers";
+export function check(ok, status = 400, message = "路径或参数无效") {
+  if (!ok) throw Object.assign(new Error(message), { status });
+}
+const root = fs.realpathSync(process.env.NOTES_ROOT || "notes"),
+  dev = fs.statSync(root).dev;
+const internal = path.join(root, ".vditor-internal"),
+  journal = path.join(internal, "transaction"),
+  backup = path.join(internal, "source");
+const MB = 1048576,
+  md = /\.(md|markdown)$/i,
+  reserved = /\.age$/i;
+const join = (p, n) => (p ? p + "/" + n : n);
+const hash = (b) => '"' + createHash("sha256").update(b).digest("hex") + '"';
+function validate(p) {
+  check(typeof p === "string" && p.split("/").length <= 32);
+  for (const n of p.split("/"))
+    check(
+      n &&
+        n === n.trim() &&
+        !/^[.]|[\\/:*?"<>|\p{Cc}]/u.test(n) &&
+        !reserved.test(n) &&
+        Buffer.byteLength(n) <= 255 &&
+        !/^(con|nul|prn|aux|com\d|lpt\d)(\.|$)/i.test(n) &&
+        !n.endsWith(".") &&
+        n.isWellFormed(),
+    );
+}
+function stat(f) {
+  const s = fs.lstatSync(f);
+  check(
+    s.dev === dev &&
+      !s.isSymbolicLink() &&
+      (s.isDirectory() || (s.isFile() && s.nlink === 1)),
+    403,
+    "不支持链接、跨设备或特殊文件",
+  );
+  return s;
+}
+function raw(f, limit = 40 * MB) {
+  const s = stat(f);
+  check(s.isFile() && s.size <= limit, 413, "文件过大或类型无效");
+  const before = fs.lstatSync(f, { bigint: true });
+  const fd = fs.openSync(
+    f,
+    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0),
+  );
+  try {
+    const v = fs.fstatSync(fd, { bigint: true });
+    check(
+      v.ino === before.ino &&
+        (v.dev === before.dev ||
+          (process.platform === "win32" && before.dev === 0n)) &&
+        v.nlink === 1n,
+      409,
+    );
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+function sync(dir) {
+  if (process.platform === "win32") return;
+  const fd = fs.openSync(dir, "r");
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+function write(f, b, tag) {
+  const dir = path.dirname(f),
+    tmp = path.join(dir, "." + randomUUID());
+  const fd = fs.openSync(tmp, "wx", 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, b);
+      if (tag) fs.fchmodSync(fd, stat(f).mode & 0o666);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (tag) {
+      match(tag, hash(raw(f)));
+      fs.renameSync(tmp, f);
+    } else {
+      if (process.platform === "win32")
+        fs.copyFileSync(tmp, f, fs.constants.COPYFILE_EXCL);
+      else fs.linkSync(tmp, f);
+      fs.unlinkSync(tmp);
+    }
+    sync(dir);
+  } finally {
+    if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+  }
+  return hash(b);
+}
+function match(a, b) {
+  check(a, 428, "缺少版本");
+  check(a === b, 412, "文件已更新，请合并后保存");
+}
+function decode(b) {
+  check(b.length <= 5 * MB, 413, "文档超过 5 MiB");
+  let content;
+  try {
+    content = new TextDecoder("utf-8", { fatal: true }).decode(b);
+  } catch {
+    check(false, 415, "文档不是有效的 UTF-8");
+  }
+  const lines = new Set(content.match(/\r\n|\r|\n/g));
+  return {
+    bom: b.subarray(0, 3).equals(Buffer.from([239, 187, 191])),
+    newline:
+      lines.size > 1
+        ? "混合"
+        : lines.has("\r\n")
+          ? "CRLF"
+          : lines.has("\r")
+            ? "CR"
+            : "LF",
+    content: content.replace(/\r\n?/g, "\n"),
+  };
+}
+function node(parent, name, dir, encrypted = false) {
+  return { path: join(parent, name), name, dir, encrypted };
+}
+function list(f, p, strict = false) {
+  const items = new Map();
+  for (const disk of fs.readdirSync(f)) {
+    try {
+      const s = stat(path.join(f, disk)),
+        folder = s.isDirectory(),
+        vault = !folder && disk.endsWith(".tar.age"),
+        encrypted =
+          vault ||
+          (!folder && disk.endsWith(".age") && md.test(disk.slice(0, -4)));
+      const name = vault
+        ? disk.slice(0, -8)
+        : encrypted
+          ? disk.slice(0, -4)
+          : disk;
+      validate(join(p, name));
+      check(folder || vault || md.test(name));
+      check(!strict || !encrypted);
+      const item = node(p, name, folder || vault, encrypted);
+      if (items.has(name)) item.conflict = true;
+      items.set(name, item);
+    } catch {
+      check(!strict, 409, "无法加密，存在不支持的项目 " + disk);
+    }
+  }
+  return [...items.values()];
+}
+function limits(map) {
+  let size = 0;
+  for (const [key, b] of map) {
+    validate(key);
+    if (b) {
+      check(md.test(key));
+      decode(b);
+      size += b.length;
+    }
+    const parent = path.posix.dirname(key);
+    check(parent === "." || map.get(parent) === null);
+  }
+  check(map.size <= 1000 && size <= 32 * MB, 413, "加密目录超过限制");
+  return size;
+}
+async function pack(map) {
+  limits(map);
+  const stream = tar.pack(),
+    out = buffer(stream);
+  for (const [name, b] of map)
+    stream.entry(
+      {
+        name,
+        type: b ? "file" : "directory",
+        mode: b ? 0o600 : 0o700,
+        mtime: new Date(0),
+      },
+      b || Buffer.alloc(0),
+    );
+  stream.finalize();
+  return out;
+}
+async function unpack(b) {
+  const map = new Map(),
+    stream = tar.extract();
+  stream.end(b);
+  for await (const entry of stream) {
+    const { name, type, size, pax } = entry.header;
+    check(
+      ["file", "directory"].includes(type) &&
+        !map.has(name) &&
+        map.size < 1000 &&
+        size <= 5 * MB &&
+        !Object.keys(pax || {}).some((k) => k.includes("sparse")),
+    );
+    validate(name);
+    const data = await buffer(entry);
+    check(type === "file" || !data.length);
+    map.set(name, type === "file" ? data : null);
+  }
+  limits(map);
+  return map;
+}
+async function seal(data, password) {
+  check(
+    typeof password === "string" && password.length >= 12,
+    400,
+    "密码至少 12 位",
+  );
+  const e = new Encrypter();
+  e.setScryptWorkFactor(17);
+  e.setPassphrase(password);
+  return Buffer.from(await e.encrypt(data));
+}
+async function open(data, password, dir) {
+  try {
+    const header = data.subarray(0, 512).toString("ascii");
+    check(
+      /^age-encryption\.org\/v1\n-> scrypt \S+ (?:[1-9]|1[0-8])\n[^\n]+\n--- /.test(
+        header,
+      ),
+    );
+    const d = new Decrypter();
+    d.addPassphrase(password);
+    const b = Buffer.from(await d.decrypt(data));
+    if (dir) return await unpack(b);
+    decode(b);
+    return b;
+  } catch {
+    check(false, 403, "无法解锁，请检查密码或备份");
+  }
+}
+function snapshot(f, p, dir) {
+  if (!dir) {
+    const b = raw(f, 5 * MB);
+    decode(b);
+    return { data: b, size: b.length, count: 1, digest: hash(b) };
+  }
+  const map = new Map();
+  let size = 0;
+  function visit(rel) {
+    for (const i of list(
+      path.join(f, rel),
+      join(p, rel).replace(/\/$/, ""),
+      true,
+    )) {
+      const k = join(rel, i.name);
+      const data = i.dir ? null : raw(path.join(f, k), 5 * MB);
+      size += data?.length || 0;
+      check(map.size < 1000 && size <= 32 * MB, 413, "加密目录超过限制");
+      map.set(k, data);
+      if (i.dir) visit(k);
+    }
+  }
+  visit("");
+  return {
+    data: map,
+    size: limits(map),
+    count: map.size,
+    digest: hash(
+      JSON.stringify([...map].map(([k, b]) => [k, b && hash(b)]).sort()),
+    ),
+  };
+}
+export function recover() {
+  if (!fs.existsSync(internal)) fs.mkdirSync(internal, { mode: 0o700 });
+  check(stat(internal).isDirectory());
+  if (!fs.existsSync(journal)) {
+    check(!fs.existsSync(backup), 409, "请检查待恢复的原件");
+    return;
+  }
+  const { p, dir, etag, digest } = JSON.parse(raw(journal));
+  validate(p);
+  let f = root;
+  for (const part of p.split("/").slice(0, -1)) {
+    f = path.join(f, part);
+    check(stat(f).isDirectory());
+  }
+  f = path.join(root, p);
+  const dest = f + (dir ? ".tar.age" : ".age");
+  if (fs.existsSync(dest)) {
+    check(!fs.existsSync(f) && hash(raw(dest)) === etag, 409, "转换目标异常");
+    if (fs.existsSync(backup)) {
+      match(digest, snapshot(backup, p, dir).digest);
+      fs.rmSync(backup, { recursive: true });
+    }
+  } else if (fs.existsSync(backup)) {
+    check(!fs.existsSync(f));
+    fs.renameSync(backup, f);
+  } else check(fs.existsSync(f));
+  sync(path.dirname(f));
+  sync(internal);
+  fs.unlinkSync(journal);
+  sync(internal);
+}
+export async function operate(op, q, session, token, tag) {
+  const create = ["files", "folders"].includes(op),
+    p = create ? q.parent : q.path;
+  if (p !== "") validate(p);
+  let f = root,
+    base = "",
+    dir = true,
+    vault,
+    map,
+    key = "",
+    pass,
+    etag;
+  for (const n of p ? p.split("/") : []) {
+    check(dir, 404);
+    if (map) {
+      key = join(key, n);
+      check(map.has(key), 404);
+      dir = map.get(key) === null;
+      continue;
+    }
+    const i = list(f, base).find((i) => i.name === n);
+    check(i, 404, "项目不存在");
+    check(!i.conflict, 409, "名称冲突");
+    dir = i.dir;
+    base = i.path;
+    f = path.join(f, n + (i.encrypted ? (dir ? ".tar.age" : ".age") : ""));
+    if (i.encrypted) {
+      vault = base;
+      const grant = session.keys.get(token),
+        unlock = op === "unlock" && p === base;
+      check(
+        unlock || (grant?.path === base && grant.until > Date.now()),
+        423,
+        "已锁定，请重新解锁",
+      );
+      pass = unlock ? q.password : grant.password;
+      const b = raw(f);
+      etag = hash(b);
+      map = await open(b, pass, dir);
+      if (dir)
+        for (const relative of map.keys()) validate(join(base, relative));
+      if (unlock) {
+        const id = randomUUID(),
+          now = Date.now();
+        session.keys.set(id, {
+          path: p,
+          password: pass,
+          until: now + 900000,
+          end: now + 7200000,
+        });
+        return { token: id, etag };
+      }
+    }
+  }
+  if (op === "tree") {
+    check(dir, 404);
+    const items = map
+      ? [...map]
+          .filter(([k]) => path.posix.dirname(k) === (key || "."))
+          .map(([k, b]) => node(p, path.posix.basename(k), b === null))
+      : list(f, p);
+    return {
+      items: items.sort(
+        (a, b) =>
+          Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, "zh"),
+      ),
+      etag,
+    };
+  }
+  if (create) {
+    check(dir && typeof q.name === "string");
+    let n = q.name.normalize(),
+      folder = op === "folders";
+    if (!folder && !path.extname(n)) n += ".md";
+    check(!n.includes("/") && (folder || md.test(n)));
+    validate(join(p, n));
+    const item = node(p, n, folder, !!q.password);
+    if (map) {
+      match(tag, etag);
+      check(!q.password);
+      const k = join(key, n);
+      check(!map.has(k), 409, "同名项目已存在");
+      map.set(k, folder ? null : Buffer.alloc(0));
+      item.etag = write(f, await seal(await pack(map), pass), etag);
+    } else {
+      const target = path.join(f, n),
+        suffix = folder ? ".tar.age" : ".age";
+      check(
+        ![target, target + ".age", target + ".tar.age"].some((x) =>
+          fs.existsSync(x),
+        ),
+        409,
+        "同名项目已存在",
+      );
+      check(!q.password || Buffer.byteLength(n + suffix) <= 255);
+      if (q.password)
+        write(
+          target + suffix,
+          await seal(
+            folder ? await pack(new Map()) : Buffer.alloc(0),
+            q.password,
+          ),
+        );
+      else if (folder) {
+        fs.mkdirSync(target, { mode: 0o700 });
+        sync(f);
+      } else write(target, Buffer.alloc(0));
+    }
+    return item;
+  }
+  if (op === "encrypt" || op === "encrypt/inspect") {
+    check(
+      p &&
+        !vault &&
+        Buffer.byteLength(path.basename(p) + (dir ? ".tar.age" : ".age")) <=
+          255,
+    );
+    const { data, ...info } = snapshot(f, p, dir);
+    if (op.endsWith("inspect")) return info;
+    match(q.digest, info.digest);
+    const plain = dir ? await pack(data) : data,
+      b = await seal(plain, q.password),
+      verified = await open(b, q.password, dir);
+    check(plain.equals(dir ? await pack(verified) : verified));
+    match(info.digest, snapshot(f, p, dir).digest);
+    write(
+      journal,
+      Buffer.from(
+        JSON.stringify({ p, dir, etag: hash(b), digest: info.digest }),
+      ),
+    );
+    try {
+      fs.renameSync(f, backup);
+      sync(path.dirname(f));
+      sync(internal);
+      match(info.digest, snapshot(backup, p, dir).digest);
+      write(f + (dir ? ".tar.age" : ".age"), b);
+    } finally {
+      recover();
+    }
+    return {};
+  }
+  check(!dir && ["read", "save", "images"].includes(op));
+  const bytes = vault ? (key ? map.get(key) : map) : raw(f, 5 * MB),
+    doc = decode(bytes);
+  etag ??= hash(bytes);
+  if (op === "images") return !!vault;
+  if (op === "read") return { ...doc, etag };
+  match(tag, etag);
+  check(typeof q.content === "string" && q.content.isWellFormed());
+  let b = Buffer.from(
+    (doc.bom ? "\ufeff" : "") +
+      q.content.replace(
+        /\r\n?|\n/g,
+        { CRLF: "\r\n", CR: "\r" }[doc.newline] || "\n",
+      ),
+  );
+  decode(b);
+  if (key) {
+    map.set(key, b);
+    b = await pack(map);
+  }
+  return { etag: write(f, vault ? await seal(b, pass) : b, etag) };
+}
