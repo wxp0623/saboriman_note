@@ -14,12 +14,6 @@
   --hover: #e3eee7;
 }
 .dark {
-  --bg: #202426;
-  --pale: #191e20;
-  --line: #394141;
-  --ink: #e2ebe6;
-  --sub: #afbbb6;
-  --hover: #354b43;
   color-scheme: dark;
 }
 body {
@@ -73,7 +67,7 @@ button:disabled {
   padding-inline: 16px;
 }
 .primary:hover {
-  background: #337960;
+  background: color-mix(in srgb, var(--accent) 85%, black);
 }
 .lucide {
   width: 17px;
@@ -90,7 +84,7 @@ main {
   align-items: center;
   justify-content: center;
   background:
-    radial-gradient(ellipse at top, #e0eee4, transparent 65%), #f6f5ee;
+    radial-gradient(ellipse at top, var(--hover), transparent 65%), var(--pale);
 }
 #signin,
 dialog {
@@ -122,7 +116,7 @@ textarea {
   width: 100%;
 }
 .field:focus-within {
-  border-color: #57947a;
+  border-color: var(--accent);
 }
 .field input {
   flex: 1;
@@ -228,7 +222,7 @@ article footer {
 #blank > svg {
   width: 62px;
   height: 62px;
-  color: #76a18c;
+  color: var(--sub);
   stroke-width: 1.2;
 }
 h2 {
@@ -300,4 +294,162 @@ textarea {
   #stats {
     font-size: 10px;
   }
+}
+
+[data-theme="paper"] {
+  --bg: #fff9ed;
+  --pale: #f6eedc;
+  --line: #e2d4bb;
+  --ink: #493729;
+  --sub: #77634c;
+  --accent: #925327;
+  --hover: #f2e3c8;
+  --link: #93501d;
+}
+[data-theme="sky"] {
+  --bg: #f9fcff;
+  --pale: #edf4fc;
+  --line: #d3e2f3;
+  --ink: #203958;
+  --sub: #4c6886;
+  --accent: #245c9e;
+  --hover: #dceafa;
+  --link: #1b60a4;
+}
+[data-theme="lilac"] {
+  --bg: #fdfaff;
+  --pale: #f5effb;
+  --line: #e7dbf1;
+  --ink: #443555;
+  --sub: #705d86;
+  --accent: #735299;
+  --hover: #ece0f6;
+  --link: #75449e;
+}
+[data-theme="graphite"] {
+  --bg: #222426;
+  --pale: #191b1d;
+  --line: #414549;
+  --ink: #e4e7ea;
+  --sub: #b2bac2;
+  --accent: #505b68;
+  --hover: #363c42;
+  --link: #bcd5ef;
+}
+[data-theme="ocean"] {
+  --bg: #152337;
+  --pale: #101c2d;
+  --line: #304763;
+  --ink: #dceafb;
+  --sub: #a2bbd7;
+  --accent: #265e99;
+  --hover: #243d59;
+  --link: #82caff;
+}
+[data-theme="moss"] {
+  --bg: #172822;
+  --pale: #101e19;
+  --line: #334e44;
+  --ink: #dcefe4;
+  --sub: #a1c4b5;
+  --accent: #28644e;
+  --hover: #27453a;
+  --link: #87dcb6;
+}
+[data-theme="plum"] {
+  --bg: #282136;
+  --pale: #20192c;
+  --line: #493b60;
+  --ink: #ede5fb;
+  --sub: #c2afd9;
+  --accent: #704a97;
+  --hover: #403254;
+  --link: #d2a7ff;
+}
+.appearance {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding-left: 10px;
+  color: var(--ink);
+}
+#theme {
+  font: inherit;
+  color: inherit;
+  background: var(--pale);
+  border: none;
+  padding: 6px;
+  cursor: pointer;
+}
+#editor {
+  --border-color: var(--line);
+  --textarea-background-color: var(--bg);
+  --textarea-text-color: var(--ink);
+  --toolbar-background-color: var(--pale);
+  --toolbar-icon-color: var(--sub);
+  --toolbar-icon-hover-color: var(--link, var(--accent));
+  --panel-background-color: var(--bg);
+  --second-color: var(--sub);
+  --ir-heading-color: var(--link, var(--accent));
+  --ir-link-color: var(--link, var(--accent));
+  --ir-title-color: var(--link, var(--accent));
+  --ir-bracket-color: var(--sub);
+  --ir-paren-color: var(--sub);
+  --ir-bi-color: var(--ink);
+  --heading-border-color: var(--line);
+  --blockquote-color: var(--hover);
+  --blockquote-text-color: var(--sub);
+  --blockquote-border-color: var(--link, var(--accent));
+  color: var(--ink);
+  background: var(--bg);
+}
+#editor
+  :is(
+    .vditor-reset,
+    .vditor-preview,
+    .vditor-sv,
+    .vditor-ir,
+    .vditor-wysiwyg,
+    .vditor-content
+  ) {
+  background-color: var(--bg);
+  color: var(--ink);
+  caret-color: var(--ink);
+}
+#editor .vditor-outline {
+  background: var(--pale);
+  color: var(--sub);
+}
+#editor .vditor-reset :is(h1, h2, h3, h4, h5, h6, a, li::marker),
+#editor .vditor-outline .vditor-outline__item--current {
+  color: var(--link, var(--accent));
+  border-color: var(--line);
+}
+#editor .vditor-reset h1 {
+  text-align: start;
+  letter-spacing: normal;
+  font-family: inherit;
+}
+#editor
+  .vditor-reset
+  :is(pre, code, .hljs, th, tr:nth-child(even), blockquote) {
+  background-color: var(--pale);
+  color: var(--ink);
+}
+#editor .vditor-reset :is(th, td, tr, hr) {
+  border-color: var(--line);
+}
+#editor .vditor-reset tr:nth-child(odd) {
+  background: var(--bg);
+}
+#editor .vditor-reset blockquote {
+  border-left-color: var(--link, var(--accent));
+  color: var(--sub);
+}
+#editor .vditor-reset :is(mark, :not(pre) > code) {
+  background: var(--hover);
+  color: var(--ink);
+}
+#editor .vditor-reset li::marker {
+  color: var(--link, var(--accent));
 }

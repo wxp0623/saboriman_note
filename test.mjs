@@ -8,9 +8,15 @@ import { chromium } from "playwright-core";
 const root = (process.env.NOTES_ROOT = fs.mkdtempSync("test-data-"));
 const { operate, recover } = await import("./storage.mjs");
 const s = { keys: new Map() },
-  password = randomUUID();
+  password = randomUUID().slice(0, 8);
 recover();
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+test("拒绝不足八位的独立密码", async () => {
+  await assert.rejects(
+    operate("files", { parent: "", name: "短密码", password: "1234567" }, s),
+    { status: 400 },
+  );
+});
 test("UTF-8、换行、冲突与路径检查", async () => {
   fs.writeFileSync(root + "/中文 A.md", "\ufeffabc\r\n");
   const q = { path: "中文 A.md" };
@@ -111,8 +117,13 @@ test(
         if (m.type() === "error") console.log(m.text().slice(0, 180));
       });
       await page.goto(url);
+      assert.equal(await page.title(), "saboriman");
       await page.fill("#password", password);
       await page.click("#signin .primary");
+      await page.selectOption("#theme", "ocean");
+      await page.reload();
+      await page.waitForSelector("aside");
+      assert.equal(await page.inputValue("#theme"), "ocean");
       await page.click("aside .new");
       await page.fill("[name=name]", "测试");
       await page.click("#modal .primary");
@@ -124,6 +135,29 @@ test(
         fs.readFileSync(root + "/测试.md", "utf8"),
         /hello markdown/,
       );
+      await page.click('[data-type="preview"]');
+      await page.waitForSelector(".vditor-preview .vditor-reset");
+      const backgrounds = new Set();
+      for (const theme of await page
+        .locator("#theme option")
+        .evaluateAll((options) => options.map((o) => o.value))) {
+        await page.selectOption("#theme", theme);
+        const colors = await page.evaluate(() =>
+          [
+            "body",
+            ".vditor-ir .vditor-reset",
+            ".vditor-preview .vditor-reset",
+          ].map(
+            (selector) =>
+              getComputedStyle(document.querySelector(selector))
+                .backgroundColor,
+          ),
+        );
+        assert.equal(new Set(colors).size, 1, theme + " " + colors);
+        backgrounds.add(colors[0]);
+      }
+      assert.equal(backgrounds.size, 8);
+      await page.click('[data-type="preview"]');
       await page.click("#outline");
       await page.waitForSelector(".vditor-outline");
       await page.click("aside .new");

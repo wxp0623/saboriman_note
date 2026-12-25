@@ -9,7 +9,7 @@
       id="vditorIconScript"
       src="/vditor/dist/js/icons/ant.js"
     ></script>
-    <title>松间笔记</title>
+    <title>saboriman</title>
     <link rel="stylesheet" href="/vditor/dist/index.css" />
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/icons.js"></script>
@@ -39,7 +39,7 @@
             <path d="M0 96Q84 95 180 114T360 92V122H0Z" />
           </g>
         </svg>
-        <h1>松间笔记</h1>
+        <h1>saboriman</h1>
         <label>站点密码</label>
         <div class="field">
           <input
@@ -59,7 +59,7 @@
     <main hidden>
       <aside>
         <header>
-          <b class="logo"><i data-lucide="notebook-pen"></i>松间笔记</b
+          <b class="logo"><i data-lucide="notebook-pen"></i>saboriman</b
           ><button id="refresh" title="刷新目录">
             <i data-lucide="refresh-cw"></i>
           </button>
@@ -77,8 +77,24 @@
         <button id="root"><i data-lucide="library"></i>全部笔记</button>
         <nav></nav>
         <footer>
-          <button id="theme"><i data-lucide="moon"></i>外观</button
-          ><button id="logout"><i data-lucide="log-out"></i>退出</button>
+          <label class="appearance"
+            ><i data-lucide="palette"></i>
+            <select
+              id="theme"
+              aria-label="切换主题"
+              title="同步切换界面和 Markdown 主题"
+            >
+              <option value="pine">松林白</option>
+              <option value="paper">暖纸</option>
+              <option value="sky">晴空蓝</option>
+              <option value="lilac">浅藤紫</option>
+              <option value="graphite" data-dark>石墨黑</option>
+              <option value="ocean" data-dark>深海蓝</option>
+              <option value="moss" data-dark>夜森林</option>
+              <option value="plum" data-dark>暮光紫</option>
+            </select>
+          </label>
+          <button id="logout"><i data-lucide="log-out"></i>退出</button>
         </footer>
       </aside>
       <article>

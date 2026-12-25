@@ -27,10 +27,10 @@ if (process.argv[2] === "hash-password") {
     }),
     terminal: true,
   });
-  console.log("输入站点密码（至少 12 位，无回显）");
+  console.log("输入站点密码（至少 8 位，无回显）");
   const pw = await rl.question("");
   console.log("再次输入密码");
-  if (pw.length < 12 || pw !== (await rl.question("")))
+  if (Array.from(pw).length < 8 || pw !== (await rl.question("")))
     throw Error("密码太短或不一致");
   rl.close();
   fs.writeFileSync(

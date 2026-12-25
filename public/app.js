@@ -73,10 +73,10 @@ function modal(title, text, fields = "", submit) {
       if (
         form.encrypt &&
         (!form.password ||
-          form.password.length < 12 ||
+          Array.from(form.password).length < 8 ||
           form.password !== form.repeat)
       )
-        throw Error("密码至少 12 位，两次输入需一致");
+        throw Error("密码至少 8 位，两次输入需一致");
       await submit(form);
       dialog.close();
     } catch (err) {
@@ -271,7 +271,7 @@ function create(dir) {
   if (!priv) passwordToggle();
 }
 const passwordFields =
-  '<section hidden id="pw"><input name="password" type="password" autocomplete="new-password" placeholder="独立密码，至少 12 位"><input name="repeat" type="password" autocomplete="new-password" placeholder="再次输入密码">遗忘后无法恢复，请妥善保管。</section>';
+  '<section hidden id="pw"><input name="password" type="password" autocomplete="new-password" placeholder="独立密码，至少 8 位"><input name="repeat" type="password" autocomplete="new-password" placeholder="再次输入密码">遗忘后无法恢复，请妥善保管。</section>';
 function passwordToggle() {
   $("[name=encrypt]").onchange = (e) => hide("#pw", !e.target.checked);
 }
@@ -505,9 +505,25 @@ $("#outline").onclick = () => {
     editor.vditor.outline.render(editor.vditor);
   }
 };
-$("#theme").onclick = () => {
-  const dark = document.body.classList.toggle("dark");
+const themeSelect = $("#theme");
+function applyTheme() {
+  const dark = themeSelect.selectedOptions[0].hasAttribute("data-dark");
+  document.body.dataset.theme = themeSelect.value;
+  document.body.classList.toggle("dark", dark);
   editor?.setTheme(dark ? "dark" : "classic", dark ? "dark" : "light");
+}
+const themeKey = "saboriman.theme";
+try {
+  const saved = localStorage.getItem(themeKey);
+  if ([...themeSelect.options].some((option) => option.value === saved))
+    themeSelect.value = saved;
+} catch {}
+applyTheme();
+themeSelect.onchange = () => {
+  applyTheme();
+  try {
+    localStorage.setItem(themeKey, themeSelect.value);
+  } catch {}
 };
 $("#menu").onclick = () => $("main").classList.toggle("closed");
 $("article").addEventListener("pointerdown", (e) => {

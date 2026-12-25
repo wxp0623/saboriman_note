@@ -211,9 +211,9 @@ async function unpack(b) {
 }
 async function seal(data, password) {
   check(
-    typeof password === "string" && password.length >= 12,
+    typeof password === "string" && Array.from(password).length >= 8,
     400,
-    "密码至少 12 位",
+    "密码至少 8 位",
   );
   const e = new Encrypter();
   e.setScryptWorkFactor(17);
