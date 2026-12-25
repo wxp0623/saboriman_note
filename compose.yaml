@@ -3,12 +3,12 @@ services:
     build: .
     image: local/saboriman-note
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8044:8080"
     environment:
-      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://127.0.0.1:8080}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://127.0.0.1:8044}
       ALLOW_PRIVATE_UPLOAD: "false"
     volumes:
-      - ./notes:/data/notes
+      - /vol1/1000/myfiles/note/markdown:/data/notes
       - ./secrets:/run/secrets:ro
     restart: unless-stopped
     read_only: true
