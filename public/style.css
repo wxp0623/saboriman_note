@@ -235,10 +235,44 @@ h2 {
 #editor .vditor-toolbar {
   padding: 6px 12px !important;
 }
-#editor .vditor-reset {
+#editor .vditor-reset:not(.vditor-sv) {
   max-width: 920px;
-  margin: auto;
+  margin: 0 auto;
   padding: 32px 6% !important;
+}
+#editor .vditor-content {
+  min-height: 0;
+}
+#editor textarea.vditor-sv {
+  align-self: stretch;
+  margin: 0;
+  height: auto;
+  min-height: 0;
+  max-width: none;
+  padding: 32px clamp(12px, 2vw, 32px) !important;
+  overflow: auto;
+  font-family: Consolas, monospace;
+  line-height: 1.65;
+}
+#editor .language-flowchart svg :is(path, rect, ellipse, polygon, line) {
+  stroke: var(--ink);
+}
+#editor
+  .language-flowchart
+  svg
+  :is(rect, ellipse, polygon, path[fill]:not([fill="none"])) {
+  fill: var(--pale);
+}
+#editor .language-flowchart svg :is(text, tspan) {
+  fill: var(--ink);
+}
+#editor .language-flowchart svg :is(marker, defs) path,
+#editor .language-flowchart svg marker use {
+  fill: var(--ink);
+  stroke: var(--ink);
+}
+#editor .language-flowchart svg path[fill="none"] {
+  stroke-width: 2.5px;
 }
 #fields input {
   margin: 6px 0;

@@ -123,7 +123,75 @@ test(
       await page.selectOption("#theme", "ocean");
       await page.reload();
       await page.waitForSelector("aside");
+      fs.writeFileSync(
+        root + "/图表.md",
+        [
+          "图表测试",
+          "",
+          "```echarts",
+          "{xAxis:{type:'category',data:['A','B']},yAxis:{},series:[{type:'bar',data:[1,2]}]}",
+          "```",
+          "",
+          "```flowchart",
+          "st=>start: 开始",
+          "e=>end: 结束",
+          "st->e",
+          "```",
+          "",
+        ].join("\n"),
+      );
+      await page.click("#refresh");
+      await page.click('button[title="图表.md"]');
+      await page.waitForSelector(".language-flowchart svg");
+      await page.waitForSelector(".vditor-ir .language-echarts canvas");
+      await page.click('[data-type="edit-mode"]');
+      await page.click('[data-mode="sv"]');
+      await page.waitForSelector(".vditor-preview .language-flowchart svg");
       assert.equal(await page.inputValue("#theme"), "ocean");
+      await page.waitForSelector(".vditor-preview .language-echarts canvas");
+      assert.deepEqual(
+        await page.evaluate(
+          () =>
+            window.echarts
+              .getInstanceByDom(
+                document.querySelector(".vditor-preview .language-echarts"),
+              )
+              .getOption().series[0].data,
+        ),
+        [1, 2],
+      );
+      for (const [width, height, theme] of [
+        [1280, 720, "pine"],
+        [900, 600, "ocean"],
+      ]) {
+        await page.setViewportSize({ width, height });
+        await page.selectOption("#theme", theme);
+        const source = await page.locator(".vditor-sv").boundingBox();
+        const preview = await page.locator(".vditor-preview").boundingBox();
+        assert.equal(source.y, preview.y);
+        assert.equal(source.height, preview.height);
+        const colors = await page.evaluate(() => [
+          getComputedStyle(
+            document.querySelector(
+              ".vditor-preview .language-flowchart svg path[fill=none]",
+            ),
+          ).stroke,
+          getComputedStyle(document.body).color,
+        ]);
+        assert.equal(colors[0], colors[1]);
+        await page.waitForFunction(() => {
+          const el = document.querySelector(
+            ".vditor-preview .language-echarts",
+          );
+          return (
+            el &&
+            Math.abs(
+              window.echarts.getInstanceByDom(el)?.getWidth() - el.clientWidth,
+            ) < 2
+          );
+        });
+      }
+      await page.setViewportSize({ width: 1280, height: 720 });
       await page.click("aside .new");
       await page.fill("[name=name]", "测试");
       await page.click("#modal .primary");

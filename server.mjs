@@ -55,10 +55,14 @@ const publicURL = new URL(origin);
 const lanHTTP =
   env.ALLOW_LAN_HTTP === "true" &&
   publicURL.protocol === "http:" &&
-  /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)\d+(?:\.\d+){1,2}$/.test(publicURL.hostname);
+  /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)\d+(?:\.\d+){1,2}$/.test(
+    publicURL.hostname,
+  );
 check(
   publicURL.origin === origin &&
-    (secure || lanHTTP || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)),
+    (secure ||
+      lanHTTP ||
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)),
 );
 recover();
 const { hosts, upload, privateUpload, sendImage } =
@@ -168,6 +172,19 @@ async function api(req, res, op, q, file) {
   if (result.etag) res.setHeader("ETag", result.etag);
   return result;
 }
+// Vditor 4.0.1's internal looseJsonParse uses Function, blocked by our CSP.
+// Patch only the pinned browser bundle in memory and fail closed on upgrades.
+const bundlePath = "/vditor/dist/index.min.js";
+const rawEditor = fs.readFileSync("node_modules" + bundlePath, "utf8");
+const unsafeParser = `Function('"use strict";return ('.concat(e,")"))()`;
+if (rawEditor.split(unsafeParser).length !== 2)
+  throw Error("请检查当前 Vditor 版本的图表配置解析器");
+const editorBundle = rawEditor
+  .replace(unsafeParser, "JSON5.parse(e)")
+  .replace(
+    'e.innerHTML="echarts render error: <br>"',
+    'e.textContent="ECharts 配置错误，请使用 JSON 或 JSON5："',
+  );
 const server = http.createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -180,6 +197,10 @@ const server = http.createServer(async (req, res) => {
   try {
     const route = req.url.split("?")[0];
     if (route === "/health") return res.end("ok");
+    if (route === bundlePath) {
+      res.setHeader("Content-Type", "text/javascript; charset=utf-8");
+      return res.end(editorBundle);
+    }
     if (route.startsWith("/api/v1/")) {
       res.setHeader("Content-Type", "application/json");
       const op = route.slice(8),
@@ -215,6 +236,7 @@ const server = http.createServer(async (req, res) => {
       "/style.css": "public/style.css",
       "/icons.js": "node_modules/lucide/dist/umd/lucide.min.js",
       "/clean.js": "node_modules/dompurify/dist/purify.min.js",
+      "/json5.js": "node_modules/json5/dist/index.min.js",
     };
     const f = Object.hasOwn(assets, route)
       ? assets[route]

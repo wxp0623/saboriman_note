@@ -92,6 +92,37 @@ function modal(title, text, fields = "", submit) {
   };
   dialog.showModal();
 }
+// Vditor replaces preview blocks on edits. Keep only mounted charts alive.
+const charts = new Map();
+const chartSizes = new ResizeObserver((entries) => {
+  for (const { target, contentRect } of entries) {
+    if (contentRect.width && contentRect.height) charts.get(target)?.resize();
+  }
+});
+function syncCharts() {
+  if (!window.echarts) return;
+  const root = $("#editor");
+  for (const [el, chart] of charts) {
+    if (root.contains(el) && el.querySelector("canvas")) continue;
+    chartSizes.unobserve(el);
+    charts.delete(el);
+    chart.dispose();
+  }
+  for (const el of root.querySelectorAll(
+    ".language-echarts[data-processed=true]",
+  )) {
+    if (charts.has(el)) continue;
+    const chart = window.echarts.getInstanceByDom(el);
+    if (!chart) continue;
+    charts.set(el, chart);
+    chartSizes.observe(el);
+  }
+}
+new MutationObserver(syncCharts).observe($("#editor"), {
+  childList: true,
+  subtree: true,
+  attributeFilter: ["data-processed"],
+});
 function destroy() {
   clearTimeout(timer);
   epoch++;
