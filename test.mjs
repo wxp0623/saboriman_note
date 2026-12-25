@@ -182,17 +182,27 @@ test(
           "st->e",
           "```",
           "",
+          "```mermaid",
+          "gantt",
+          "    title 项目进度",
+          "    dateFormat YYYY-MM-DD",
+          "    section 开发",
+          "    测试 :a1, 2026-03-01, 3d",
+          "```",
+          "",
         ].join("\n"),
       );
       await page.click("#refresh");
       await page.click('button[title="图表.md"]');
       await page.waitForSelector(".language-flowchart svg");
       await page.waitForSelector(".vditor-ir .language-echarts canvas");
+      await page.waitForSelector(".vditor-ir .language-mermaid svg .task");
       await page.click('[data-type="edit-mode"]');
       await page.click('[data-mode="sv"]');
       await page.waitForSelector(".vditor-preview .language-flowchart svg");
       assert.equal(await page.inputValue("#theme"), "ocean");
       await page.waitForSelector(".vditor-preview .language-echarts canvas");
+      await page.waitForSelector(".vditor-preview .language-mermaid svg .task");
       assert.deepEqual(
         await page.evaluate(
           () =>
@@ -207,6 +217,7 @@ test(
       for (const [width, height, theme] of [
         [1280, 720, "pine"],
         [900, 600, "ocean"],
+        [600, 780, "pine"],
       ]) {
         await page.setViewportSize({ width, height });
         await page.selectOption("#theme", theme);
@@ -223,6 +234,22 @@ test(
           getComputedStyle(document.body).color,
         ]);
         assert.equal(colors[0], colors[1]);
+        for (const kind of ["echarts", "mermaid", "flowchart"]) {
+          const block = page
+            .locator(".vditor-preview .language-" + kind)
+            .first();
+          assert.ok(
+            await block.evaluate((el) => {
+              const style = getComputedStyle(el);
+              return (
+                parseFloat(style.paddingLeft) >= 12 &&
+                parseFloat(style.borderRadius) === 14 &&
+                el.clientWidth <= el.parentElement.clientWidth
+              );
+            }),
+            kind,
+          );
+        }
         await page.waitForFunction(() => {
           const el = document.querySelector(
             ".vditor-preview .language-echarts",
@@ -230,7 +257,9 @@ test(
           return (
             el &&
             Math.abs(
-              window.echarts.getInstanceByDom(el)?.getWidth() - el.clientWidth,
+              window.echarts.getInstanceByDom(el)?.getWidth() -
+                el.clientWidth +
+                2 * parseFloat(getComputedStyle(el).paddingLeft),
             ) < 2
           );
         });

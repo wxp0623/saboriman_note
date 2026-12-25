@@ -254,6 +254,33 @@ h2 {
   font-family: Consolas, monospace;
   line-height: 1.65;
 }
+/* Frame rendered diagrams only, leaving editable Markdown fences untouched. */
+#editor
+  .vditor-reset
+  :is(
+    .language-echarts,
+    .language-mermaid,
+    .language-flowchart,
+    .language-mindmap,
+    .language-markmap,
+    .language-graphviz,
+    .language-wavedrom,
+    .language-plantuml,
+    .language-abc
+  ):is([data-processed="true"], :has(svg, canvas, img)) {
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  margin-block: 16px;
+  padding: clamp(12px, 2vw, 24px) !important;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--pale);
+  overflow: auto;
+}
+#editor .language-mermaid svg[aria-roledescription="gantt"] {
+  min-width: 560px;
+}
 #editor .language-flowchart svg :is(path, rect, ellipse, polygon, line) {
   stroke: var(--ink);
 }
