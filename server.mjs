@@ -51,9 +51,14 @@ const { operate, check, recover } = await import("./storage.mjs");
 const secret = fs.readFileSync(hashFile, "utf8").trim();
 check(/^\$argon2id\$v=19\$m=65536,t=3,p=1\$[\w+/]+\$[\w+/]+$/.test(secret));
 const secure = origin.startsWith("https://");
+const publicURL = new URL(origin);
+const lanHTTP =
+  env.ALLOW_LAN_HTTP === "true" &&
+  publicURL.protocol === "http:" &&
+  /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)\d+(?:\.\d+){1,2}$/.test(publicURL.hostname);
 check(
-  new URL(origin).origin === origin &&
-    (secure || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)),
+  publicURL.origin === origin &&
+    (secure || lanHTTP || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)),
 );
 recover();
 const { hosts, upload, privateUpload, sendImage } =
