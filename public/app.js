@@ -453,9 +453,35 @@ async function upload(files) {
   }
   return null;
 }
+// Some exports escape both the opening parenthesis and the protocol colon.
+// Leave examples in code blocks and inline code untouched.
+function normalizePicHostImages(markdown) {
+  if (!markdown.includes("]\\(")) return markdown;
+  let fence = "";
+  return markdown
+    .split("\n")
+    .map((line) => {
+      const marker = line.match(/^ {0,3}([\x60]{3,}|~{3,})(.*)$/);
+      if (marker) {
+        if (!fence) fence = marker[1];
+        else if (marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
+        return line;
+      }
+      if (fence || /^(?: {4}|\t)/.test(line)) return line;
+      return line.replace(
+        /(\x60+).*?\1|(!\[[^\]\n]*\])\\\(https\\?:\/\/pichost\.saboriman-note\.com\/([^\s()<>\\]+)\\?\)/gi,
+        (match, code, label, path) =>
+          code
+            ? match
+            : label + "(https://pichost.saboriman-note.com/" + path + ")",
+      );
+    })
+    .join("\n");
+}
 function mount() {
   hide("#blank");
   hide("#editor", false);
+  setOutline(true);
   const instance = epoch,
     dark = document.body.classList.contains("dark");
   const enabled = auth.upload && (!inside(doc.path) || auth.privateUpload);
@@ -466,7 +492,7 @@ function mount() {
     mode: "ir",
     theme: dark ? "dark" : "classic",
     cache: { enable: false },
-    value: doc.content,
+    value: normalizePicHostImages(doc.content),
     toolbar: [
       "headings",
       "bold",
@@ -516,7 +542,7 @@ function mount() {
           FORBID_ATTR: ["style", "srcset"],
         }),
     },
-    outline: { enable: false, position: "right" },
+    outline: { enable: true, position: "right" },
     input: () => {
       if (instance === epoch) changed();
     },
@@ -529,12 +555,17 @@ function mount() {
     },
   });
 }
+function setOutline(open) {
+  $("#editor").classList.toggle("outline-open", open);
+  $("#outline").setAttribute("aria-expanded", String(open));
+  if (!ready) return;
+  const v = editor.vditor;
+  v.options.outline.enable = open;
+  v.outline.toggle(v, open, false);
+  if (open) v.outline.render(v);
+}
 $("#outline").onclick = () => {
-  if (ready) {
-    const o = editor.vditor.outline.element;
-    o.style.display = o.style.display === "block" ? "none" : "block";
-    editor.vditor.outline.render(editor.vditor);
-  }
+  if (ready) setOutline(!$("#editor").classList.contains("outline-open"));
 };
 const themeSelect = $("#theme");
 function applyTheme() {

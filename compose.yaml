@@ -8,6 +8,7 @@ services:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://192.168.1.193:8044}
       ALLOW_LAN_HTTP: "true"
       ALLOW_PRIVATE_UPLOAD: "false"
+      PICHOST_IMAGE_HOSTS: "pichost.saboriman-note.com"
     volumes:
       - /vol1/1000/myfiles/note/markdown:/data/notes
       - ./secrets:/run/secrets:ro

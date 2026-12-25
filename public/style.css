@@ -454,6 +454,21 @@ textarea {
   background: var(--pale);
   color: var(--sub);
 }
+/* Vditor normally hides the outline when switching to split view. */
+#editor.outline-open .vditor-outline {
+  display: block !important;
+  width: clamp(128px, 16vw, 240px);
+}
+#editor:not(.outline-open) .vditor-outline {
+  display: none !important;
+}
+@media (max-width: 760px) {
+  #editor.outline-open .vditor-outline {
+    width: 26vw;
+    min-width: 0;
+    overflow: auto;
+  }
+}
 #editor .vditor-reset :is(h1, h2, h3, h4, h5, h6, a, li::marker),
 #editor .vditor-outline .vditor-outline__item--current {
   color: var(--link, var(--accent));

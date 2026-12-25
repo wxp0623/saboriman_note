@@ -88,6 +88,7 @@ test(
         ...process.env,
         PORT: 18943,
         PUBLIC_ORIGIN: url,
+        PICHOST_IMAGE_HOSTS: "pichost.saboriman-note.com",
         LOGIN_HASH_FILE: file,
       },
       stdio: "inherit",
@@ -123,6 +124,45 @@ test(
       await page.selectOption("#theme", "ocean");
       await page.reload();
       await page.waitForSelector("aside");
+      const imageURL =
+        "https://pichost.saboriman-note.com/2026/12/eeclPWmaSQsa.webp";
+      if (!process.env.LIVE_IMAGE) {
+        await page.route(imageURL, (route) =>
+          route.fulfill({
+            contentType: "image/png",
+            body: Buffer.from(
+              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+              "base64",
+            ),
+          }),
+        );
+      }
+      const imageNote =
+        "# 图片示例\n\n![cloudflare.png]\\(https\\://pichost.saboriman-note.com/2026/12/eeclPWmaSQsa.webp)\n\n![正常链接](" +
+        imageURL +
+        ")\n";
+      fs.writeFileSync(root + "/图片.md", imageNote);
+      await page.click("#refresh");
+      await page.click('button[title="图片.md"]');
+      await page.waitForSelector(".vditor-outline__content");
+      await page.waitForFunction(() =>
+        document
+          .querySelector(".vditor-outline__content")
+          .innerText.includes("图片示例"),
+      );
+      const checkImages = async (selector) =>
+        page.waitForFunction((selector) => {
+          const images = [...document.querySelectorAll(selector + " img")];
+          return (
+            images.length === 2 && images.every((img) => img.naturalWidth > 0)
+          );
+        }, selector);
+      await checkImages(".vditor-ir");
+      await page.click('[data-type="edit-mode"]');
+      await page.click('[data-mode="sv"]');
+      await checkImages(".vditor-preview");
+      assert(await page.isVisible(".vditor-outline"));
+      assert.equal(fs.readFileSync(root + "/图片.md", "utf8"), imageNote);
       fs.writeFileSync(
         root + "/图表.md",
         [
@@ -226,6 +266,9 @@ test(
       }
       assert.equal(backgrounds.size, 8);
       await page.click('[data-type="preview"]');
+      await page.waitForSelector(".vditor-outline");
+      await page.click("#outline");
+      await page.waitForSelector(".vditor-outline", { state: "hidden" });
       await page.click("#outline");
       await page.waitForSelector(".vditor-outline");
       await page.click("aside .new");
