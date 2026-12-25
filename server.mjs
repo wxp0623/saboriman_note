@@ -100,7 +100,7 @@ async function api(req, res, op, q, file) {
     );
   const info = (x) => ({
     csrfToken: x.csrf,
-    upload,
+    upload: upload(),
     privateUpload,
     expiresAt: x.until,
   });

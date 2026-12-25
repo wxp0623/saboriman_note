@@ -83,12 +83,16 @@ test(
       }),
     );
     const url = "http://127.0.0.1:18943";
+    fs.writeFileSync(root + "/.upload", "test-token");
     const child = spawn(process.execPath, ["server.mjs"], {
       env: {
         ...process.env,
         PORT: 18943,
         PUBLIC_ORIGIN: url,
         PICHOST_IMAGE_HOSTS: "pichost.saboriman-note.com",
+        PICHOST_UPLOAD_URL:
+          "https://pichost.saboriman-note.com/api/images/upload",
+        PICHOST_TOKEN_FILE: root + "/.upload",
         LOGIN_HASH_FILE: file,
       },
       stdio: "inherit",
@@ -271,6 +275,75 @@ test(
       await page.waitForSelector(".vditor-outline", { state: "hidden" });
       await page.click("#outline");
       await page.waitForSelector(".vditor-outline");
+      let uploads = 0;
+      await page.route("**/api/v1/images", async (route) => {
+        uploads++;
+        assert.match(
+          route.request().postDataBuffer().toString(),
+          /filename="paste.png"/,
+        );
+        await route.fulfill({
+          json: {
+            url: "https://pichost.saboriman-note.com/test" + uploads + ".webp",
+          },
+        });
+      });
+      await page.route(
+        "https://pichost.saboriman-note.com/test*.webp",
+        (route) => route.fulfill({ status: 204 }),
+      );
+      for (const [mode, type] of [
+        ["ir", "paste"],
+        ["sv", "drop"],
+        ["wysiwyg", "paste"],
+      ]) {
+        if (mode !== "ir") {
+          await page.click('[data-type="edit-mode"]');
+          await page.click('[data-mode="' + mode + '"]');
+        }
+        const field = page
+          .locator(
+            mode === "sv"
+              ? "textarea.vditor-sv"
+              : ".vditor-" + mode + " [contenteditable=true]",
+          )
+          .first();
+        await field.click();
+        await page.keyboard.press("Control+End");
+        await field.evaluate((field, type) => {
+          const data = new DataTransfer();
+          data.items.add(new File(["png"], "paste.png", { type: "image/png" }));
+          field.dispatchEvent(
+            type === "paste"
+              ? new ClipboardEvent(type, {
+                  clipboardData: data,
+                  bubbles: true,
+                  cancelable: true,
+                })
+              : new DragEvent(type, {
+                  dataTransfer: data,
+                  bubbles: true,
+                  cancelable: true,
+                }),
+          );
+        }, type);
+        await page.waitForFunction(() =>
+          document.querySelector("#toast").textContent.startsWith("已插入"),
+        );
+        await page.click("#save");
+        await page.waitForFunction(
+          () => document.querySelector("#status").textContent === "已保存",
+        );
+        const content = fs.readFileSync(root + "/测试.md", "utf8");
+        assert.equal(
+          content.match(
+            /!\[paste\.png\]\(https:\/\/pichost\.saboriman-note\.com\/test\d\.webp\)/g,
+          )?.length,
+          uploads,
+          mode + " " + content,
+        );
+      }
+      assert.equal(uploads, 3);
       await page.click("aside .new");
       await page.fill("[name=name]", "日记");
       await page.check("[name=encrypt]");
@@ -309,9 +382,9 @@ test("PicHost 转码、凭据和返回域名校验", async () => {
     PICHOST_UPLOAD_URL: "https://upload.example.org/upload",
     PICHOST_IMAGE_HOSTS: "img.example.org",
     PICHOST_FILE_FIELD: "file",
-    PICHOST_URL_POINTER: "/url",
-    PICHOST_AUTH_SCHEME: "Bearer",
-    PICHOST_AUTH_HEADER: "Authorization",
+    PICHOST_URL_POINTER: "/items/0/url",
+    PICHOST_AUTH_SCHEME: "",
+    PICHOST_AUTH_HEADER: "auth-token",
   });
   const { sendImage } = await import("./images.mjs");
   const { default: sharp } = await import("sharp");
@@ -324,15 +397,18 @@ test("PicHost 转码、凭据和返回域名校验", async () => {
   const url = "https://img.example.org/abc.webp";
   const result = await sendImage(file, async (target, options) => {
     assert.equal(target.hostname, "upload.example.org");
-    assert.equal(options.headers.Authorization, "Bearer test-token");
+    assert.equal(options.headers["auth-token"], "test-token");
     assert.equal(options.redirect, "error");
     assert.equal(options.body.get("file").type, "image/webp");
-    return Response.json({ url });
+    return Response.json({ success: true, items: [{ url }] });
   });
   assert.equal(result.url, url);
   await assert.rejects(
     sendImage(file, async () =>
-      Response.json({ url: "https://other.example.org/a" }),
+      Response.json({
+        success: true,
+        items: [{ url: "https://other.example.org/a" }],
+      }),
     ),
     { status: 502 },
   );

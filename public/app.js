@@ -414,44 +414,133 @@ $("#discard").onclick = () => {
     render();
   }
 };
-async function upload(files) {
+function insertionPoint(mode, field, drop) {
+  if (mode === "sv") return field.selectionStart;
+  const selection = window.getSelection();
+  let range;
+  if (drop && document.caretRangeFromPoint)
+    range = document.caretRangeFromPoint(drop.clientX, drop.clientY);
+  if (!range || !field.contains(range.startContainer))
+    range = selection.rangeCount ? selection.getRangeAt(0) : null;
+  if (!range || !field.contains(range.startContainer))
+    range = editor.vditor[mode].range;
+  if (!range || !field.contains(range.startContainer)) {
+    range = document.createRange();
+    range.selectNodeContents(field);
+    range.collapse(false);
+  }
+  return range.cloneRange();
+}
+
+function insertPictures(mode, field, point, pictures) {
+  field.focus();
+  if (mode === "sv") field.setSelectionRange(point, point);
+  else {
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    point.collapse(true);
+    selection.addRange(point);
+  }
+  const text =
+    pictures
+      .map(({ name, url }) => {
+        if (mode === "wysiwyg") {
+          const image = document.createElement("img");
+          image.alt = name;
+          image.src = url;
+          return image.outerHTML;
+        }
+        return "![" + name + "](" + url + ")";
+      })
+      .join("\n") + "\n";
+  editor.insertValue(mode === "ir" ? text.replaceAll("&", "&amp;") : text);
+  changed();
+}
+
+let uploading = null;
+async function upload(files, drop) {
+  if (!doc || !ready || !files.length) return null;
   const target = doc,
-    v = rev,
     priv = inside(target.path);
+  if (uploading === target) {
+    tell("图片上传中，请稍候");
+    return null;
+  }
+  uploading = target;
   try {
     if (!auth.upload || (priv && !auth.privateUpload))
       throw Error("当前文档未启用图片上传");
     if (files.length > 5) throw Error("每次最多 5 张图片");
+    if (
+      files.some(
+        (f) =>
+          !f ||
+          !["image/jpeg", "image/png", "image/webp"].includes(f.type) ||
+          f.size > 10485760,
+      )
+    )
+      throw Error("仅支持 10 MiB 以内的 PNG、JPEG、WebP 图片");
     if (priv && !confirm("图片将以明文发送到外部图床，继续？")) return null;
-    const selection = window.getSelection(),
-      range = selection.rangeCount
-        ? selection.getRangeAt(0).cloneRange()
-        : null;
-    let links = "";
+    const mode = editor.getCurrentMode(),
+      field = editor.vditor[mode].element;
+    const point = insertionPoint(mode, field, drop),
+      before = editor.getValue();
+    const pictures = [];
+    let failure;
     for (const file of files) {
       if (target !== doc) return null;
+      tell("正在上传图片 " + (pictures.length + 1) + " / " + files.length);
       const form = new FormData();
       form.append("file", file);
       form.append("path", target.path);
       if (priv) form.append("confirm", "yes");
-      const { url } = await api("images", form);
-      links += "![](<" + url + ">)\n";
+      try {
+        const { url } = await api("images", form);
+        const name =
+          file.name.replace(/[^\p{L}\p{N} ._-]/gu, "_").slice(0, 100) || "图片";
+        pictures.push({
+          name,
+          url: url.replaceAll("(", "%28").replaceAll(")", "%29"),
+        });
+      } catch (err) {
+        failure = err;
+        break;
+      }
     }
-    if (
-      target === doc &&
-      v === rev &&
-      range &&
-      $("#editor").contains(range.startContainer)
-    ) {
-      selection.removeAllRanges();
-      selection.addRange(range);
-      editor.insertValue(links);
-      changed();
-    } else tell("文档已变化，图片已上传但未插入");
-  } catch (e) {
-    tell(e.message);
+    if (pictures.length) {
+      if (
+        target !== doc ||
+        editor.getCurrentMode() !== mode ||
+        editor.getValue() !== before ||
+        (mode !== "sv" && !field.contains(point.startContainer))
+      )
+        throw Error("编辑位置已改变，图片已上传但未插入");
+      insertPictures(mode, field, point, pictures);
+      tell("已插入 " + pictures.length + " 张图片");
+    }
+    if (failure) throw failure;
+  } catch (err) {
+    tell(err.message);
+  } finally {
+    if (uploading === target) uploading = null;
   }
   return null;
+}
+
+// Handle file events once before Vditor can also process the HTML clipboard.
+for (const type of ["paste", "dragover", "drop"]) {
+  $("#editor").addEventListener(
+    type,
+    (event) => {
+      const data = event.clipboardData || event.dataTransfer;
+      if (!data || !Array.from(data.types).includes("Files")) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (type !== "dragover")
+        upload(Array.from(data.files), type === "drop" ? event : null);
+    },
+    true,
+  );
 }
 // Some exports escape both the opening parenthesis and the protocol colon.
 // Leave examples in code blocks and inline code untouched.

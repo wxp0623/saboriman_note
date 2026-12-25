@@ -8,20 +8,24 @@ const hosts = (env.PICHOST_IMAGE_HOSTS || "")
   .map((x) => x.trim())
   .filter(Boolean);
 check(hosts.every((h) => /^[a-z0-9.-]+$/.test(h)));
-const upload = !!(
-    env.PICHOST_UPLOAD_URL &&
-    env.PICHOST_TOKEN_FILE &&
-    hosts.length
-  ),
-  privateUpload = env.ALLOW_PRIVATE_UPLOAD === "true";
-const apiKey = upload
-  ? fs.readFileSync(env.PICHOST_TOKEN_FILE, "utf8").trim()
-  : "";
+const privateUpload = env.ALLOW_PRIVATE_UPLOAD === "true";
+function readToken() {
+  if (!env.PICHOST_UPLOAD_URL || !env.PICHOST_TOKEN_FILE || !hosts.length)
+    return "";
+  try {
+    return fs.readFileSync(env.PICHOST_TOKEN_FILE, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+const upload = () => Boolean(readToken());
 async function sendImage(file, request = fetch) {
+  const apiKey = readToken();
+  check(apiKey, 503, "尚未配置图床上传令牌");
   check(
-    upload && file instanceof File && file.size <= 10485760,
+    file instanceof File && file.size <= 10485760,
     413,
-    "上传未配置或图片过大",
+    "图片无效或超过 10 MiB",
   );
   const data = Buffer.from(await file.arrayBuffer()),
     img = sharp(data, { limitInputPixels: 25000000 });
@@ -41,7 +45,10 @@ async function sendImage(file, request = fetch) {
   form.set(
     env.PICHOST_FILE_FIELD || "file",
     new Blob([bytes], { type: "image/webp" }),
-    "note.webp",
+    (file.name
+      .replace(/\.[^.]*$/, "")
+      .replace(/[^\w.-]/g, "_")
+      .slice(0, 100) || "note") + ".webp",
   );
   try {
     const url = new URL(env.PICHOST_UPLOAD_URL);
@@ -59,6 +66,8 @@ async function sendImage(file, request = fetch) {
       },
       signal: AbortSignal.timeout(20000),
     });
+    if ([401, 403].includes(response.status))
+      check(false, 502, "图床拒绝授权，请检查上传令牌");
     check(response.ok);
     let buf = Buffer.alloc(0);
     for await (const c of response.body) {
@@ -83,7 +92,10 @@ async function sendImage(file, request = fetch) {
         !result.password,
     );
     return { url: result.href };
-  } catch {
+  } catch (err) {
+    if (err.status === 502) throw err;
+    if (err.name === "TimeoutError")
+      check(false, 504, "图床响应超时，图片可能已上传");
     check(false, 502, "图床未返回有效链接，图片可能已上传");
   }
 }

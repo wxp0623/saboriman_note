@@ -37,16 +37,18 @@ docker compose up -d
 
 ## 可选 PicHost
 
-在 compose.yaml 的 environment 下增加以下配置。令牌写入 secrets/pichost_token，限制读取权限。默认期望成功响应为 HTTP 2xx 和 JSON 对象，含 url，若存在 success 则不能为 false。
+Compose 已配置好 PicHost 接口。将个人 API 令牌单独一行写入 `secrets/pichost_token`，不要添加引号或 Bearer 前缀。限制文件读取权限并确保容器用户 UID 1000 可读。刷新网页后生效，无需重启。未配置令牌时仍可查看图片。所有能登录笔记站点的人都可以通过服务端使用该上传额度。
+
+在编辑区粘贴截图、拖入本地图片或使用工具栏选择图片。上传成功后自动插入 Markdown 图片链接并触发自动保存。上传过程中请勿切换文档或编辑模式，若正文发生变化，已上传的图片会留在图床，编辑器不会插入错误位置。
 
 ```yaml
-PICHOST_UPLOAD_URL: https://upload.example.org/upload
+PICHOST_UPLOAD_URL: https://pichost.saboriman-note.com/api/images/upload
 PICHOST_TOKEN_FILE: /run/secrets/pichost_token
-PICHOST_IMAGE_HOSTS: img.example.org
-PICHOST_AUTH_HEADER: Authorization
-PICHOST_AUTH_SCHEME: Bearer
+PICHOST_IMAGE_HOSTS: pichost.saboriman-note.com
+PICHOST_AUTH_HEADER: auth-token
+PICHOST_AUTH_SCHEME: ""
 PICHOST_FILE_FIELD: file
-PICHOST_URL_POINTER: /url
+PICHOST_URL_POINTER: /items/0/url
 ```
 
 替换为实例参数。只允许配置的 HTTPS 图片域名，多个主机用逗号分隔。每批最多 5 张，每张最多 10 MiB、2500 万像素。静态 PNG、JPEG、WebP 转为 WebP 上传。私密文档默认禁止上传，开启 ALLOW_PRIVATE_UPLOAD 后须逐批确认，图床上的图片为明文。超时先检查图床再重试。
