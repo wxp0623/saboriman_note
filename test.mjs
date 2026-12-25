@@ -172,6 +172,12 @@ test(
         [
           "图表测试",
           "",
+          ">>> 引用测试",
+          "",
+          "```js",
+          "const value = 1;",
+          "```",
+          "",
           "```echarts",
           "{xAxis:{type:'category',data:['A','B']},yAxis:{},series:[{type:'bar',data:[1,2]}]}",
           "```",
@@ -203,6 +209,20 @@ test(
       assert.equal(await page.inputValue("#theme"), "ocean");
       await page.waitForSelector(".vditor-preview .language-echarts canvas");
       await page.waitForSelector(".vditor-preview .language-mermaid svg .task");
+      for (const selector of ["blockquote", "pre > code.language-js"]) {
+        const padding = await page
+          .locator(".vditor-preview " + selector)
+          .first()
+          .evaluate((el) => getComputedStyle(el).padding);
+        assert.equal(padding, "12px 16px");
+      }
+      assert.equal(
+        await page
+          .locator(".vditor-preview blockquote blockquote")
+          .first()
+          .evaluate((el) => getComputedStyle(el).paddingTop),
+        "0px",
+      );
       assert.deepEqual(
         await page.evaluate(
           () =>
@@ -242,9 +262,8 @@ test(
             await block.evaluate((el) => {
               const style = getComputedStyle(el);
               return (
-                parseFloat(style.paddingLeft) >= 12 &&
-                parseFloat(style.borderRadius) === 14 &&
-                el.clientWidth <= el.parentElement.clientWidth
+                parseFloat(style.paddingLeft) < 12 &&
+                parseFloat(style.borderRadius) !== 14
               );
             }),
             kind,
