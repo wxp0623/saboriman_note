@@ -40,6 +40,7 @@ const documentExport = (() => {
   function cancel() {
     if (!active) return;
     const { work, print } = active;
+    active.abortPrint?.();
     active = null;
     work
       ?.querySelectorAll(".language-echarts,.language-mindmap")
@@ -132,6 +133,43 @@ const documentExport = (() => {
     page.body.append(output);
     return "<!doctype html>\n" + page.documentElement.outerHTML;
   }
+  async function printEditor(job) {
+    const frame = (job.print = document.createElement("iframe"));
+    frame.id = "note-print";
+    frame.setAttribute("aria-hidden", "true");
+    frame.style.cssText =
+      "position:fixed;left:-210mm;top:0;width:178mm;height:262mm;border:0";
+    document.body.append(frame);
+    const doc = frame.contentDocument;
+    const page =
+      '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/vditor/dist/index.css">' +
+      '<link rel="stylesheet" href="/print.css">' +
+      '<script src="/clean.js"></script><script src="/json5.js"></script>' +
+      '<script src="/vditor/dist/index.min.js"></script><script src="/render.js"></script>' +
+      '<div id="preview"></div><script src="/print.js"></script>';
+
+    // Only trusted static markup goes into the frame. Pass the note as data.
+    doc.open();
+    const loaded = new Promise((resolve) => {
+      job.abortPrint = resolve;
+      frame.contentWindow.addEventListener("load", resolve, { once: true });
+    });
+    doc.write(page);
+    doc.close();
+    await loaded;
+    if (active !== job) return;
+    const win = frame.contentWindow;
+    await win.prepareNote(job.note.content, job.title);
+    if (active !== job) return;
+    dialog.close();
+    const previous = document.title;
+    try {
+      document.title = job.title;
+      await win.print();
+    } finally {
+      document.title = previous;
+    }
+  }
   async function printFile(job, output) {
     job.print = output;
     const style = document.createElement("style");
@@ -169,6 +207,8 @@ const documentExport = (() => {
           "text/markdown",
           (bom ? "\uFEFF" : "") + content.replace(/\r\n?|\n/g, line),
         );
+      } else if (format === "print" && job.note.editorPrint) {
+        await printEditor(job);
       } else {
         const output = await render(job);
         if (active !== job) return;

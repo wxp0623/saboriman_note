@@ -221,39 +221,7 @@ const graphvizWorker =
   /try\{var n=new Blob\(\["importScripts\('[^{}]*vditorGraphVizScript.*?catch\(e\)\{console\.error\("graphviz error",e\)\}/;
 if (!graphvizWorker.test(rawEditor))
   throw Error("请检查当前 Vditor 版本的 Graphviz 渲染接口");
-// Keep Vditor's own toolbar, converters, downloader and print iframe. The
-// pinned 4.0.1 build needs a document name and the same diagram runtime as the editor.
-function adaptExport(source) {
-  const edits = [
-    ['t.substr(0,10)+".md"', 'e.element.dataset.exportName+".md"'],
-    ['t.substr(0,10)+".html"', 'e.element.dataset.exportName+".html"'],
-  ];
-  for (const [before, after] of edits) {
-    if (source.split(before).length !== 2)
-      throw Error("请检查 Vditor 原生导出版本");
-    source = source.replace(before, after);
-  }
-  const start = source.indexOf(
-    "t.contentDocument.open()",
-    source.indexOf("vditorExportIframe"),
-  );
-  const end = source.indexOf('}(t);break;case"html"', start);
-  if (start < 0 || end < 0) throw Error("请检查 Vditor PDF 导出接口");
-  const page =
-    '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/vditor/dist/index.css">' +
-    '<link rel="stylesheet" href="/print.css">' +
-    '<script src="/clean.js"></script><script src="/json5.js"></script>' +
-    '<script src="/vditor/dist/index.min.js"></script><script src="/render.js"></script>' +
-    '<div id="preview"></div><script src="/print.js"></script>';
-  return (
-    source.slice(0, start) +
-    "t.contentDocument.open(),t.contentWindow.printNote={content:a(e),title:e.element.dataset.exportName},t.contentDocument.write(" +
-    JSON.stringify(page) +
-    "),t.contentDocument.close()" +
-    source.slice(end)
-  );
-}
-const editorBundle = adaptExport(rawEditor)
+const editorBundle = rawEditor
   .replace(graphvizWorker, "window.renderGraphviz(e,t);")
   .replace(unsafeParser, "JSON5.parse(e)")
   .replace(

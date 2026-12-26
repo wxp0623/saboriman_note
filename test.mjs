@@ -501,27 +501,25 @@ test(
         });
       }
       await page.setViewportSize({ width: 1280, height: 720 });
-      async function nativePrint() {
-        await page.click('[data-type="export"]');
+      async function customPrint() {
+        await page.click("#export");
         await page.evaluate(() => {
           window.printedNote = null;
-          document.querySelector('.vditor-hint [data-type="pdf"]').click();
-          const frame = document.querySelector(
-            "#vditorExportIframe",
-          ).contentWindow;
-          frame.print = () => {
-            window.printedNote =
-              frame.document.querySelector("#preview").textContent;
-          };
+          document.querySelector('[data-format="print"]').click();
+          const frame = document.querySelector("#note-print").contentWindow;
+          frame.print = () =>
+            new Promise((resolve) => {
+              window.finishPrint = resolve;
+              window.printedNote =
+                frame.document.querySelector("#preview").textContent;
+            });
         });
         await page.waitForFunction(() => window.printedNote !== null, null, {
           timeout: 25000,
         });
       }
-      await nativePrint();
-      const pdfPreview = page
-        .frameLocator("#vditorExportIframe")
-        .locator("#preview");
+      await customPrint();
+      const pdfPreview = page.frameLocator("#note-print").locator("#preview");
       if (process.env.PRINT_PROOF) {
         const proof = await browser.newPage();
         await proof.goto(url + "/health");
@@ -562,6 +560,8 @@ test(
           );
         }),
       );
+      await page.evaluate(() => window.finishPrint());
+      await page.waitForSelector("#note-print", { state: "detached" });
       await page.click("#share");
       await page.click("#share-form button");
       await page.waitForSelector("#share-url");
@@ -638,25 +638,18 @@ test(
       await page.waitForSelector(".vditor-ir [contenteditable=true]");
       await page.click(".vditor-ir [contenteditable=true]");
       await page.keyboard.insertText("hello markdown");
-      async function nativeDownload(type, name) {
-        await page.click('[data-type="export"]');
-        const result = page.waitForEvent("download");
-        await page.click('.vditor-hint [data-type="' + type + '"]');
-        const download = await result;
-        assert.equal(download.suggestedFilename(), name);
-        return fs.readFileSync(await download.path(), "utf8");
-      }
-      assert.equal(await page.locator("#export-dialog").count(), 0);
-      const draft = await nativeDownload("markdown", "测试.md");
+      assert.equal(await page.locator('[data-type="export"]').count(), 0);
+      const draft = await downloadNote(page, "md", "测试.md");
       assert.equal(draft.trim(), "hello markdown");
-      const nativeHTML = await nativeDownload("html", "测试.html");
-      assert.match(nativeHTML, /hello markdown/);
-      assert.ok(nativeHTML.includes(url + "/vditor/dist/method.min.js"));
-      await nativePrint();
+      const standaloneHTML = await downloadNote(page, "html", "测试.html");
+      assert.match(standaloneHTML, /hello markdown/);
+      assert.ok(!standaloneHTML.includes("<script"));
+      await customPrint();
       assert.match(
         await page.evaluate(() => window.printedNote),
         /hello markdown/,
       );
+      await page.evaluate(() => window.finishPrint());
       await page.waitForTimeout(2400);
       assert.match(
         fs.readFileSync(root + "/测试.md", "utf8"),
