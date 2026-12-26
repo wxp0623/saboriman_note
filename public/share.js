@@ -24,8 +24,9 @@ async function load(password) {
       return;
     }
     $("#password").value = "";
-    $("#filename").textContent = data.name;
-    document.title = data.name + " · 只读分享";
+    const title = data.name.replace(/\.(?:md|markdown)$/i, "");
+    $("#filename").textContent = title;
+    document.title = title;
     $("#login").hidden = true;
     $("#reader").hidden = false;
     await Vditor.preview($("#document"), normalizePicHostImages(data.content), {
@@ -41,7 +42,7 @@ async function load(password) {
   } catch (err) {
     $("#reader").hidden = true;
     $("#login").hidden = false;
-    $("#message").textContent = "只读分享";
+    $("#message").textContent = "无法打开文档";
     $("#error").textContent = err.message;
     $("#password").select();
   } finally {
@@ -58,6 +59,8 @@ window.onpageshow = (e) => {
 };
 window.onpagehide = () => {
   $("#reader").hidden = true;
+  $("#filename").textContent = "";
+  document.title = "saboriman";
   $("#document").replaceChildren();
   $("#password").value = "";
 };

@@ -82,7 +82,7 @@ test("转换、错密、子目录和加密保存", async () => {
   );
   assert.equal(share.snapshot, true);
   assert.deepEqual(await readShare(share.id), { requiresPassword: true });
-  assert.equal((await readShare(share.id, pw)).content, "secret note");
+  assert.deepEqual(await readShare(share.id, pw), {name:"二月.md",content:"secret note"});
   for (const name of fs.readdirSync(root + "/.vditor-internal")) {
     const data = fs.readFileSync(root + "/.vditor-internal/" + name);
     for (const word of [pw, "secret note", "二月"])
@@ -508,6 +508,9 @@ test(
       guest.on("pageerror", (err) => console.log("guest", err.message));
       await guest.goto(openLink);
       await guest.getByText("hello markdown").waitFor();
+      assert.equal(await guest.innerText("#reader header"), "测试");
+      assert.equal(await guest.title(), "测试");
+      assert.equal(await guest.locator("#filename").count(), 1);
       assert.equal(
         await guest.locator("[contenteditable=true], #save").count(),
         0,

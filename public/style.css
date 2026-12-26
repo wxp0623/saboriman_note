@@ -558,8 +558,7 @@ textarea {
   justify-content: space-between;
 }
 #share-dialog p,
-#share-access,
-.reader header span {
+#share-access {
   color: var(--sub);
   font-size: 13px;
 }
@@ -579,17 +578,20 @@ textarea {
   background: var(--hover);
 }
 .reader header {
+  height: auto;
+  min-height: 64px;
   max-width: 920px;
   margin: auto;
   padding: 0 6%;
   border-bottom: 1px solid var(--line);
 }
 .reader #filename {
-  max-width: 920px;
-  margin: 36px auto 0;
-  padding: 0 6%;
+  margin: 0;
+  padding: 14px 0;
+  text-align: left;
+  font: 650 20px/1.5 system-ui, "Microsoft Yahei", sans-serif;
+  letter-spacing: normal;
   overflow-wrap: anywhere;
-  font-size: 24px;
 }
 .reader #document {
   overflow-wrap: anywhere;

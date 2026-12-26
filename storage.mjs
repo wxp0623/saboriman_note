@@ -340,6 +340,12 @@ export async function readShare(id, password) {
   if (record.snapshot) {
     const encrypted = raw(snapshotFile(id));
     try {
+      if (record.namedSnapshot) {
+        const files = await open(encrypted, password, true);
+        const [name, bytes] = files.entries().next().value;
+        return { name, content: decode(bytes).content };
+      }
+      // Earlier snapshots contain only the document bytes.
       const bytes = await open(encrypted, password, false);
       return { name: "加密文档", content: decode(bytes).content };
     } catch {
@@ -388,7 +394,9 @@ async function manageShare(op, q, bytes, pass) {
     next = { id, key, protected: !!pw, snapshot: !!pass };
     if (pass) {
       // Re-encrypt only this document. Never persist its vault password or inner path.
-      write(snapshotFile(id), await seal(bytes, pw));
+      next.namedSnapshot = true;
+      const files = new Map([[path.posix.basename(q.path), bytes]]);
+      write(snapshotFile(id), await seal(await pack(files), pw));
     } else {
       next.path = q.path;
       if (pw)
