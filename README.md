@@ -12,7 +12,7 @@ node server.mjs hash-password
 npm.cmd start
 ```
 
-第二步在终端输入两次至少 8 位的站点密码，输入时不显示字符。只需初始化一次，命令不会覆盖已有哈希。请限制 secrets 目录访问权限。打开 http://127.0.0.1:8080 ，地址必须与 PUBLIC_ORIGIN 一致。默认自动创建 notes 目录，放入 UTF-8 编码的 .md 或 .markdown 后刷新。若需指定已有目录，在启动前设置 `$env:NOTES_ROOT='D:\笔记副本'`。不要把源码目录或 secrets 放进笔记根目录。
+第二步在终端输入两次至少 8 位的站点密码，输入时不显示字符。只需初始化一次，命令不会覆盖已有哈希。请限制 secrets 目录访问权限。打开 http://127.0.0.1:8080 ，访问地址必须是 PUBLIC_ORIGIN 中列出的地址之一。默认自动创建 notes 目录，放入 UTF-8 编码的 .md 或 .markdown 后刷新。若需指定已有目录，在启动前设置 `$env:NOTES_ROOT='D:\笔记副本'`。不要把源码目录或 secrets 放进笔记根目录。
 
 ## Docker Compose
 
@@ -26,7 +26,7 @@ docker run --rm -it -v "$PWD/secrets:/out" local/saboriman-note node server.mjs 
 docker compose up -d
 ```
 
-已有 secrets/login_hash 时跳过生成步骤。当前 Compose 绑定 NAS 的 http://192.168.1.193:8044，挂载 /vol1/1000/myfiles/note/markdown。迁移时同步调整 ports、PUBLIC_ORIGIN 和挂载路径。ALLOW_LAN_HTTP 仅用于可信局域网，HTTP 不加密。要远程使用，请关闭 ALLOW_LAN_HTTP，将端口映射改为 127.0.0.1:8044:8080，配置 HTTPS 反向代理转发到 127.0.0.1:8044，在项目 .env 中设置 `PUBLIC_ORIGIN=https://notes.example.org`（替换为实际域名，不含末尾斜杠）后执行 docker compose up -d。代理需保留 Origin，允许编辑请求体至 31 MiB，不记录正文、Cookie 或请求凭据。站点只有一个共享密码，所有登录者都能改写全部普通笔记。当前限流按直连地址计数，代理后的用户共用额度。
+已有 secrets/login_hash 时跳过生成步骤。当前 Compose 绑定 NAS 的 http://192.168.1.193:8044，挂载 /vol1/1000/myfiles/note/markdown。迁移时同步调整 ports、PUBLIC_ORIGIN 和挂载路径。ALLOW_LAN_HTTP 仅用于可信局域网，HTTP 不加密。要远程使用，请关闭 ALLOW_LAN_HTTP，将端口映射改为 127.0.0.1:8044:8080，配置 HTTPS 反向代理转发到 127.0.0.1:8044，在项目 .env 中设置 `PUBLIC_ORIGIN=https://notes.example.org`（替换为实际域名，不含末尾斜杠）后执行 docker compose up -d。代理需保留 Origin，允许编辑请求体至 31 MiB，不记录正文、Cookie 或请求凭据。PUBLIC_ORIGIN 可用英文逗号分隔多个地址（每个地址含协议、不含末尾斜杠），同时保留局域网访问时把 `http://192.168.1.193:8044` 追加进去并保持 ALLOW_LAN_HTTP=true；从哪个地址访问就用哪个地址登录，Cookie 的 Secure 标记按该地址的协议设置。站点只有一个共享密码，所有登录者都能改写全部普通笔记。当前限流按直连地址计数，代理后的用户共用额度。
 
 ## 编辑与加密
 
@@ -84,4 +84,3 @@ npm.cmd test
 未设置 CHROME 时跳过浏览器测试。测试使用临时目录，浏览器测试占用本机 18943 端口。图床测试使用模拟请求。
 
 采用单进程串行文件操作，Docker 通过 flock 独占目录，直接运行时请确保仅一个实例。目录按层加载，无分页。路径检查使用 lstat、文件标识、设备和链接检查，未实现 Linux openat2。仅使用可信的本地挂载目录，不允许其他进程同时替换目录、链接或文件。Windows 供本地试用，新建使用独占复制，不具备 Linux 同等的断电持久性保证。请勿直接暴露到公网或导入不可信 Markdown。上线前需要在目标环境验证容器、备份恢复、断电、空间不足、预览安全和真实图床。
-
