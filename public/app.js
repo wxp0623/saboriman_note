@@ -124,6 +124,7 @@ new MutationObserver(syncCharts).observe($("#editor"), {
   attributeFilter: ["data-processed"],
 });
 function destroy() {
+  documentExport.cancel();
   $("#share-dialog").close();
   previewVisibility.disconnect();
   clearTimeout(timer);
@@ -208,6 +209,7 @@ function render() {
   hide("#protect", !selected || !!inside(selected));
   $("#protect").title = "加密 " + selected;
   hide("#share", !doc);
+  hide("#export", !doc);
   $("#save").disabled = !doc;
   $("#outline").disabled = !doc;
 }
@@ -375,6 +377,7 @@ async function save() {
     .then((r) => {
       if (current !== doc) return;
       doc.etag = r.etag;
+      doc.content = content;
       if (inside(doc.path)) grant.etag = r.etag;
       if (doc.newline === "混合") doc.newline = "LF";
       dirty = version !== rev;
@@ -747,6 +750,16 @@ icons();
 api("session").then(start).catch(reset);
 
 const shareDialog = $("#share-dialog");
+$("#export").onclick = () => {
+  if (!ready || !doc) return;
+  documentExport.open({
+    name: doc.path.split("/").pop(),
+    content: dirty ? editor.getValue() : doc.content,
+    sensitive: !!inside(doc.path),
+    newline: doc.newline,
+    bom: doc.bom,
+  });
+};
 $("#share-close").onclick = () => shareDialog.close();
 shareDialog.onclose = () => {
   $("#share-password").value = "";

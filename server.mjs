@@ -240,6 +240,16 @@ const server = http.createServer(async (req, res) => {
   try {
     const route = req.url.split("?")[0];
     if (route === "/health") return res.end("ok");
+    if (route === "/export.js") {
+      res.setHeader("Content-Type", "text/javascript; charset=utf-8");
+      const origins = hosts.map((host) => "https://" + host);
+      return res.end(
+        "const imageHosts = " +
+          JSON.stringify(origins) +
+          ";\n" +
+          fs.readFileSync("public/export.js", "utf8"),
+      );
+    }
     if (route === bundlePath) {
       res.setHeader("Content-Type", "text/javascript; charset=utf-8");
       return res.end(editorBundle);

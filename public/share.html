@@ -12,6 +12,7 @@
     <script defer src="/json5.js"></script>
     <script defer src="/vditor/dist/index.min.js"></script>
     <script defer src="/render.js"></script>
+    <script defer src="/export.js"></script>
     <script defer src="/share.js"></script>
   </head>
   <body class="reader">
@@ -39,6 +40,12 @@
     <section id="reader" hidden>
       <header>
         <h1 id="filename"></h1>
+        <button id="export" hidden title="导出文档" aria-label="导出文档">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" />
+          </svg>
+          <span>导出</span>
+        </button>
         <button
           id="toggle-outline"
           aria-controls="contents"

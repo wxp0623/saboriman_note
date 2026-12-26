@@ -175,6 +175,14 @@ async function load(password) {
     });
     renderYouTube($("#editor"));
     buildOutline();
+    const sensitive = !!password;
+    $("#export").onclick = () =>
+      documentExport.open({
+        name: data.name,
+        content: data.content,
+        sensitive,
+      });
+    $("#export").hidden = false;
   } catch (err) {
     $("#reader").hidden = true;
     $("#login").hidden = false;
@@ -194,6 +202,9 @@ window.onpageshow = (e) => {
   if (e.persisted) location.reload();
 };
 window.onpagehide = () => {
+  documentExport.cancel();
+  $("#export").onclick = null;
+  $("#export").hidden = true;
   $("#reader").hidden = true;
   headings = [];
   $("#sections").replaceChildren();

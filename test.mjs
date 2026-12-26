@@ -492,6 +492,26 @@ test(
       await chartGuest.waitForSelector("#document .language-js .hljs-keyword");
       await chartGuest.waitForSelector("#document .language-echarts canvas");
       const sharedUrl = chartGuest.url();
+      async function downloadNote(tab, format, name) {
+        await tab.click("#export");
+        const downloaded = tab.waitForEvent("download", { timeout: 20000 });
+        await tab.click('[data-format="' + format + '"]');
+        const file = await downloaded;
+        assert.equal(file.suggestedFilename(), name);
+        return fs.readFileSync(await file.path(), "utf8");
+      }
+      const html = await downloadNote(chartGuest, "html", "图表.html");
+      assert.match(html, /data:image\/png/);
+      assert.match(html, /data:image\/svg/);
+      assert.match(html, /图表测试/);
+      assert(!html.includes(sharedUrl.split("#")[1]));
+      assert(!html.includes("<script"));
+      const standalone = await browser.newPage();
+      await standalone.setContent(html);
+      assert.match(await standalone.innerText(".file-title"),/图表/);
+      assert.ok(await standalone.locator("img").count()>=4);
+      assert.ok(await standalone.locator("img").evaluateAll(images=>images.every(img=>img.naturalWidth>0)));
+      await standalone.close();
       await chartGuest.waitForSelector("#contents");
       assert.equal(await chartGuest.locator("#sections button").count(), 2);
       assert.equal(await chartGuest.isVisible("#back-top"), false);
@@ -534,6 +554,8 @@ test(
       await page.waitForSelector(".vditor-ir [contenteditable=true]");
       await page.click(".vditor-ir [contenteditable=true]");
       await page.keyboard.insertText("hello markdown");
+      const draft = await downloadNote(page, "md", "测试.md");
+      assert.equal(draft.trim(), "hello markdown");
       await page.waitForTimeout(2400);
       assert.match(
         fs.readFileSync(root + "/测试.md", "utf8"),
@@ -567,6 +589,7 @@ test(
       await guest.getByText("分享不存在或已取消").waitFor();
       await guest.goto(link);
       await guest.waitForSelector("#gate");
+      assert.equal(await guest.isVisible("#export"), false);
       assert.equal(await guest.locator("#document").textContent(), "");
       await guest.fill("#password", "wrong");
       await guest.click("#gate button");
@@ -574,6 +597,29 @@ test(
       await guest.fill("#password", "guest123");
       await guest.click("#gate button");
       await guest.getByText("hello markdown").waitFor();
+      assert.equal(
+        (await downloadNote(guest, "md", "测试.md")).trim(),
+        "hello markdown",
+      );
+      await guest.emulateMedia({ media: "print" });
+      await guest.evaluate(() => {
+        window.print = () => {
+          window.printOutput = {
+            visible: document.querySelector(".exported").innerText,
+            hidden: getComputedStyle(document.querySelector("#reader")).display,
+            hash: location.hash,
+          };
+        };
+      });
+      await guest.click("#export");
+      await guest.click('[data-format="print"]');
+      await guest.waitForFunction(() => window.printOutput);
+      const printed = await guest.evaluate(() => window.printOutput);
+      assert.match(printed.visible, /hello markdown/);
+      assert.equal(printed.hidden, "none");
+      assert.equal(printed.hash, "");
+      assert.equal(guest.url(), link);
+      await guest.emulateMedia({ media: "screen" });
       assert.equal((await guest.context().cookies()).length, 0);
       for (const [method, op] of [
         ["PUT", "files"],
