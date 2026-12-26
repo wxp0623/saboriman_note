@@ -336,24 +336,9 @@ function revokeShares(p, keys = new Set()) {
 }
 export async function readShare(id, password) {
   const record = shareIndex().records.find((r) => r.id === id);
-  check(record, 404, "分享不存在或已取消");
+  check(record && !record.snapshot, 404, "分享不存在或已取消");
   if (record.protected && password === undefined)
     return { requiresPassword: true };
-  if (record.snapshot) {
-    const encrypted = raw(snapshotFile(id));
-    try {
-      if (record.namedSnapshot) {
-        const files = await open(encrypted, password, true);
-        const [name, bytes] = files.entries().next().value;
-        return { name, content: decode(bytes).content };
-      }
-      // Earlier snapshots contain only the document bytes.
-      const bytes = await open(encrypted, password, false);
-      return { name: "加密文档", content: decode(bytes).content };
-    } catch {
-      check(false, 403, "分享密码错误或分享已失效");
-    }
-  }
   if (record.protected)
     check(await verify(record.digest, password), 403, "分享密码错误");
   try {
@@ -367,7 +352,7 @@ export async function readShare(id, password) {
     check(false, 404, "分享不存在或已取消");
   }
 }
-async function manageShare(op, q, bytes, pass) {
+async function manageShare(op, q) {
   const { records, commit } = shareIndex();
   const key = hash(q.path);
   const index = records.findIndex((r) => r.key === key);
@@ -391,24 +376,15 @@ async function manageShare(op, q, bytes, pass) {
       400,
       "分享密码至少 8 位",
     );
-    check(!pass || (pw && pw !== pass), 400, "请设置与加密密码不同的分享密码");
     const id = randomBytes(32).toString("hex");
-    next = { id, key, protected: !!pw, snapshot: !!pass };
-    if (pass) {
-      // Re-encrypt only this document. Never persist its vault password or inner path.
-      next.namedSnapshot = true;
-      const files = new Map([[path.posix.basename(q.path), bytes]]);
-      write(snapshotFile(id), await seal(await pack(files), pw));
-    } else {
-      next.path = q.path;
-      if (pw)
-        next.digest = await hashPassword(pw, {
-          memoryCost: 65536,
-          timeCost: 3,
-          parallelism: 1,
-          algorithm: 2,
-        });
-    }
+    next = { id, key, protected: !!pw, snapshot: false, path: q.path };
+    if (pw)
+      next.digest = await hashPassword(pw, {
+        memoryCost: 65536,
+        timeCost: 3,
+        parallelism: 1,
+        algorithm: 2,
+      });
     records.push(next);
   }
   commit();
@@ -612,13 +588,14 @@ export async function operate(op, q, session, token, tag) {
     return {};
   }
   const sharing = ["share/status", "share/create", "share/revoke"].includes(op);
+  check(!sharing || !vault, 403, "加密文档不能分享");
   check(!dir && (sharing || ["read", "save", "images"].includes(op)));
   const bytes = vault ? (key ? map.get(key) : map) : raw(f, 5 * MB),
     doc = decode(bytes);
   etag ??= hash(bytes);
   if (sharing) {
     if (op === "share/create") match(tag, etag);
-    return manageShare(op, q, bytes, pass);
+    return manageShare(op, q);
   }
   if (op === "images") return !!vault;
   if (op === "read") return { ...doc, etag };

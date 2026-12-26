@@ -174,6 +174,7 @@ function reset() {
 function render() {
   const nav = $("nav"),
     filter = $("#filter").value.toLowerCase();
+  actions.hidePopover();
   nav.replaceChildren();
   function walk(p, depth) {
     for (const item of tree.get(p) || []) {
@@ -199,19 +200,21 @@ function render() {
         b.style.paddingLeft = 10 + (filter ? 0 : depth * 14) + "px";
         b.classList.toggle("selected", item.path === selected);
         b.onclick = run(() => choose(item));
-        const row = document.createElement("div");
-        row.className = "note-row";
-        row.append(b);
-        if (!item.conflict && (!item.encrypted || unlocked)) {
-          const remove = document.createElement("button");
-          remove.className = "remove";
-          remove.title = "删除 " + item.path;
-          remove.setAttribute("aria-label", remove.title);
-          remove.innerHTML = '<i data-lucide="trash-2"></i>';
-          remove.onclick = run(() => removeItem(item));
-          row.append(remove);
+        if (!item.conflict) {
+          b.setAttribute("aria-haspopup", "menu");
+          b.oncontextmenu = (e) => {
+            e.preventDefault();
+            showActions(item, b, e.clientX, e.clientY);
+          };
+          b.onkeydown = (e) => {
+            if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+              e.preventDefault();
+              const box = b.getBoundingClientRect();
+              showActions(item, b, box.left + 24, box.bottom);
+            }
+          };
         }
-        nav.append(row);
+        nav.append(b);
       }
       if (expanded) walk(item.path, depth + 1);
     }
@@ -222,7 +225,7 @@ function render() {
   hide("#lock", !grant);
   hide("#protect", !selected || !!inside(selected));
   $("#protect").title = "加密 " + selected;
-  hide("#share", !doc);
+  hide("#share", !doc || !!inside(doc.path));
   hide("#export", !doc);
   $("#save").disabled = !doc;
   $("#outline").disabled = !doc;
@@ -287,6 +290,45 @@ async function choose(item) {
     mount();
   }
   render();
+}
+const actions = $("#file-actions");
+function showActions(item, button, x, y) {
+  actions.hidePopover();
+  $("nav .context-target")?.classList.remove("context-target");
+  const locked = item.encrypted && !inside(item.path);
+  const privateItem = item.encrypted || inside(item.path);
+  const allowed = {
+    unlock: locked,
+    export: !locked && !item.dir,
+    protect: !privateItem,
+    share: !privateItem && !item.dir,
+    delete: !locked,
+  };
+  for (const option of actions.querySelectorAll("button")) {
+    const action = option.dataset.action;
+    option.hidden = !allowed[action];
+    option.onclick = run(async () => {
+      actions.hidePopover();
+      if (!allowed[action]) return;
+      if (action === "unlock") return choose(item);
+      if (action === "delete") return removeItem(item);
+      if (action === "protect") return encryptItem(item.path);
+      if (doc?.path !== item.path) await choose(item);
+      if (doc?.path !== item.path) return;
+      $("#" + action).click();
+    });
+  }
+  actions.showPopover();
+  actions.style.left =
+    Math.max(4, Math.min(x, innerWidth - actions.offsetWidth - 6)) + "px";
+  actions.style.top =
+    Math.max(4, Math.min(y, innerHeight - actions.offsetHeight - 6)) + "px";
+  button.classList.add("context-target");
+  actions.ontoggle = () => {
+    if (!actions.matches(":popover-open"))
+      button.classList.remove("context-target");
+  };
+  actions.querySelector("button:not([hidden])").focus({ preventScroll: true });
 }
 async function removeItem(item) {
   await save();
@@ -373,10 +415,10 @@ const passwordFields =
 function passwordToggle() {
   $("[name=encrypt]").onchange = (e) => hide("#pw", !e.target.checked);
 }
-$("#protect").onclick = run(async () => {
+$("#protect").onclick = run(() => encryptItem(selected));
+async function encryptItem(path) {
   await save();
-  const path = selected,
-    info = await api("encrypt/inspect", { path });
+  const info = await api("encrypt/inspect", { path });
   modal(
     "加密 " + path,
     info.count +
@@ -397,7 +439,7 @@ $("#protect").onclick = run(async () => {
     },
   );
   hide("#pw", false);
-});
+}
 function stats() {
   $("#stats").textContent =
     "UTF-8 · " +
@@ -857,7 +899,7 @@ api("session").then(start).catch(reset);
 
 const shareDialog = $("#share-dialog");
 $("#export").onclick = () => {
-  if (!ready || !doc) return;
+  if (!doc) return;
   documentExport.open({
     editorPrint: true,
     name: doc.path.split("/").pop(),
@@ -892,16 +934,15 @@ $("#share").onclick = run(async () => {
   await save();
   if (!target || target !== doc) return;
   const path = target.path;
-  const encrypted = !!inside(path);
+  if (inside(path)) return;
   let current = await api("share/status", { path });
   if (target !== doc || shareDialog.open) return;
   const protect = $("#share-private"),
     pw = $("#share-password"),
     feedback = $("#share-feedback");
   $("#share-name").textContent = path;
-  $("#share-help").textContent = encrypted
-    ? "仅分享此刻的加密副本，后续修改不会同步。请使用独立的分享密码。"
-    : "访客只能查看此文档，刷新后可看到最新保存的内容。";
+  $("#share-help").textContent =
+    "访客只能查看此文档，刷新后可看到最新保存的内容。";
   function configure() {
     pw.hidden = !protect.checked;
     pw.required = protect.checked;
@@ -914,8 +955,8 @@ $("#share").onclick = run(async () => {
   function show() {
     feedback.textContent = "";
     pw.value = "";
-    protect.disabled = encrypted;
-    protect.checked = encrypted || !!current.protected;
+
+    protect.checked = !!current.protected;
     hide("#share-current", !current.id);
     hide("#share-form", !!current.id);
     $("#share-access").textContent = current.protected
@@ -949,7 +990,6 @@ $("#share").onclick = run(async () => {
       feedback.textContent = err.message;
     } finally {
       controls.forEach((el) => (el.disabled = false));
-      protect.disabled = encrypted;
     }
   }
   protect.onchange = configure;

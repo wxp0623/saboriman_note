@@ -98,35 +98,11 @@ test("转换、错密、子目录和加密保存", async () => {
   });
   const latest = await operate("read", file, s, token);
   const req = { path: file.path, previous: null };
-  await assert.rejects(operate("share/create", req, s, token, latest.etag), {
-    status: 400,
-  });
-  const pw = randomUUID();
-  const share = await operate(
-    "share/create",
-    { ...req, password: pw },
-    s,
-    token,
-    latest.etag,
-  );
-  assert.equal(share.snapshot, true);
-  assert.deepEqual(await readShare(share.id), { requiresPassword: true });
-  assert.deepEqual(await readShare(share.id, pw), {
-    name: "二月.md",
-    content: "secret note",
-  });
-  for (const name of fs.readdirSync(root + "/.vditor-internal")) {
-    const data = fs.readFileSync(root + "/.vditor-internal/" + name);
-    for (const word of [pw, "secret note", "二月"])
-      assert(!data.includes(word));
-  }
-  await operate(
-    "share/revoke",
-    { path: file.path, previous: share.id },
-    s,
-    token,
-  );
-  await assert.rejects(readShare(share.id, pw), { status: 404 });
+  for (const op of ["share/status", "share/create", "share/revoke"])
+    await assert.rejects(
+      operate(op, { ...req, password: randomUUID() }, s, token, latest.etag),
+      { status: 403 },
+    );
   await assert.rejects(operate("delete/inspect", { path }, s), { status: 423 });
   const sub = { path: path + "/空" };
   const inspected = await operate("delete/inspect", sub, s, token);
@@ -246,12 +222,12 @@ test(
       await page.waitForSelector(".vditor-ir [contenteditable=true]");
       for (const path of ["临时目录/删除.md", "临时目录"]) {
         const row = page.locator('nav [title="' + path + '"]');
-        await row.hover();
-        await page.click('[title="删除 ' + path + '"]');
+        await row.click({ button: "right" });
+        await page.click('#file-actions [data-action="delete"]');
         await page.click("#cancel");
         assert(fs.existsSync(root + "/" + path));
-        await row.hover();
-        await page.click('[title="删除 ' + path + '"]');
+        await row.click({ button: "right" });
+        await page.click('#file-actions [data-action="delete"]');
         await page.click("#modal .primary");
         await row.waitFor({ state: "detached" });
         assert(!fs.existsSync(root + "/" + path));
@@ -643,7 +619,16 @@ test(
       );
       await page.evaluate(() => window.finishPrint());
       await page.waitForSelector("#note-print", { state: "detached" });
-      await page.click("#share");
+      await page.click('nav [title="图表.md"]', { button: "right" });
+      await page.click('#file-actions [data-action="export"]');
+      await page.waitForSelector("#export-dialog");
+      await page.keyboard.press("Escape");
+      await page.click('nav [title="图表.md"]', { button: "right" });
+      await page.click('#file-actions [data-action="protect"]');
+      await page.waitForSelector("#modal");
+      await page.click("#cancel");
+      await page.click('nav [title="图表.md"]', { button: "right" });
+      await page.click('#file-actions [data-action="share"]');
       await page.click("#share-form button");
       await page.waitForSelector("#share-url");
       const chartGuest = await browser.newPage();
@@ -930,6 +915,17 @@ test(
       await page.fill("dialog [name=password]", password);
       await page.click("#modal .primary");
       await page.waitForSelector("#lock");
+      assert.equal(await page.isVisible("#share"), false);
+      await page.click('nav [title="日记.md"]', { button: "right" });
+      assert.equal(
+        await page.isVisible('#file-actions [data-action="share"]'),
+        false,
+      );
+      assert.equal(
+        await page.isVisible('#file-actions [data-action="export"]'),
+        true,
+      );
+      await page.keyboard.press("Escape");
       await page.click(".vditor-ir [contenteditable=true]");
       await page.keyboard.insertText("private text");
       await page.waitForTimeout(250);
@@ -957,7 +953,7 @@ test("PicHost 转码、凭据和返回域名校验", async () => {
     PICHOST_TOKEN_FILE: key,
     PICHOST_UPLOAD_URL: "https://upload.example.org/upload",
     PICHOST_IMAGE_HOSTS: "img.example.org",
-    PICHOST_FILE_FIELD: "file",
+    PICHOST_FILE_FIELD: "image",
     PICHOST_URL_POINTER: "/items/0/url",
     PICHOST_AUTH_SCHEME: "",
     PICHOST_AUTH_HEADER: "auth-token",
@@ -975,7 +971,8 @@ test("PicHost 转码、凭据和返回域名校验", async () => {
     assert.equal(target.hostname, "upload.example.org");
     assert.equal(options.headers["auth-token"], "test-token");
     assert.equal(options.redirect, "error");
-    assert.equal(options.body.get("file").type, "image/webp");
+    assert.deepEqual(JSON.parse(options.body.get("tagNames")), ["note"]);
+    assert.equal(options.body.get("image").type, "image/webp");
     return Response.json({ success: true, items: [{ url }] });
   });
   assert.equal(result.url, url);

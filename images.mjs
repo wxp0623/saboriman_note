@@ -42,6 +42,7 @@ async function sendImage(file, request = fetch) {
     check(false, 415, "请使用静态 PNG、JPEG 或 WebP");
   }
   const form = new FormData();
+  form.set("tagNames", JSON.stringify(["note"]));
   form.set(
     env.PICHOST_FILE_FIELD || "file",
     new Blob([bytes], { type: "image/webp" }),

@@ -197,31 +197,30 @@ nav {
   margin-right: -16px;
   padding-right: 8px;
 }
-.note-row {
-  display: flex;
-  align-items: center;
+nav .context-target {
+  background: var(--hover);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
-.note-row > button:first-child {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
+#file-actions {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 5px;
+  width: 150px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px #102c2526;
 }
-.note-row .remove {
-  width: 32px;
-  padding: 7px;
-  opacity: 0;
-  color: var(--sub);
+#file-actions button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 12px;
 }
-.note-row:is(:hover, :focus-within) .remove {
-  opacity: 1;
-}
-.note-row .remove:hover {
-  color: #c25437;
-}
-@media (hover: none) {
-  .note-row .remove {
-    opacity: 1;
-  }
+#file-actions [data-action="delete"] {
+  color: #d24c3b;
 }
 #modal.deleting .primary {
   background: #b83f31;

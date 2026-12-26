@@ -13,7 +13,7 @@ services:
       PICHOST_TOKEN_FILE: /run/secrets/pichost_token
       PICHOST_AUTH_HEADER: auth-token
       PICHOST_AUTH_SCHEME: ""
-      PICHOST_FILE_FIELD: file
+      PICHOST_FILE_FIELD: image
       PICHOST_URL_POINTER: /items/0/url
     volumes:
       - /vol1/1000/myfiles/note/markdown:/data/notes
