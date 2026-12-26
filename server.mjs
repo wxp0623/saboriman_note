@@ -323,6 +323,7 @@ const server = http.createServer(async (req, res) => {
       "/share.js": "public/share.js",
       "/render.js": "public/render.js",
       "/app.js": "public/app.js",
+      "/plugins.js": "public/plugins.js",
       "/style.css": "public/style.css",
       "/icons.js": "node_modules/lucide/dist/umd/lucide.min.js",
       "/clean.js": "node_modules/dompurify/dist/purify.min.js",

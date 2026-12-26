@@ -22,6 +22,7 @@ const documentExport = (() => {
   .exported a {color:#176751}
   .exported img {max-width:100%;height:auto;break-inside:avoid}
   .exported blockquote {margin:1em 0;padding:4px 16px;border-left:4px solid #639984;background:#f2f6f4}
+  .exported .callout-info {font-weight:600;color:#26634f}
   .exported table {border-collapse:collapse;max-width:100%}
   .exported td,.exported th {border:1px solid #ccd6d1;padding:6px 10px}
   .exported th {background:#dce8e3}

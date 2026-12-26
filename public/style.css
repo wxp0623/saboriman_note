@@ -978,12 +978,6 @@ aside footer button {
 #preferences #file-option {
   justify-content: flex-start;
 }
-#preferences input[type="checkbox"] {
-  accent-color: var(--accent);
-  width: 17px;
-  height: 17px;
-  margin: 0;
-}
 #preferences input[type="number"],
 #preferences select {
   width: 108px;
@@ -1011,4 +1005,185 @@ aside footer button {
 #editor.no-upload .vditor-toolbar__item:has([data-type="upload"]),
 #editor.no-upload [data-type="upload"] {
   display: none;
+}
+#preferences input[type="checkbox"] {
+  margin: 0;
+  appearance: none;
+  position: relative;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  flex: none;
+  border: 0;
+  border-radius: 20px;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--sub) 52%, var(--bg));
+  transition: background 0.15s;
+}
+#preferences input[type="checkbox"]::after {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 3px;
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #0003;
+  transition: transform 0.15s;
+}
+#preferences input[type="checkbox"]:checked {
+  background: var(--accent);
+}
+#preferences input[type="checkbox"]:checked::after {
+  transform: translateX(16px);
+}
+#preferences input:disabled {
+  opacity: 0.6;
+}
+#preferences .settings-tabs button {
+  padding: 8px 4px;
+  gap: 5px;
+}
+#preferences:has(#plugin-panel:not([hidden])) {
+  width: min(510px, 94vw);
+}
+#plugin-panel > label {
+  padding: 6px 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+#plugin-panel small {
+  display: inline;
+  color: var(--sub);
+  font-size: 11px;
+  font-weight: 400;
+}
+#plugin-panel summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+#plugin-panel details label {
+  margin-top: 8px;
+}
+#full-search {
+  padding: 2px;
+}
+aside .field input {
+  width: 0;
+}
+#tool-popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-height: min(460px, 78dvh);
+  overflow: auto;
+  width: min(284px, 94vw);
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--ink);
+  background: var(--bg);
+  box-shadow: 0 10px 36px #102c2526;
+}
+#tool-popup > button {
+  width: 100%;
+  justify-content: space-between;
+}
+#tool-popup kbd {
+  font: 11px system-ui;
+  color: var(--sub);
+}
+.symbol-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+}
+.symbol-grid b {
+  grid-column: 1/-1;
+  color: var(--sub);
+  font-size: 12px;
+  padding: 6px 8px 2px;
+}
+.symbol-grid button {
+  font-size: 21px;
+  height: 36px;
+  padding: 0;
+}
+#tool-dialog {
+  width: min(480px, 94vw);
+  max-height: 90dvh;
+  padding: 20px 24px;
+}
+#tool-dialog header {
+  height: auto;
+  margin-bottom: 16px;
+}
+#tool-dialog h2 {
+  margin: 0;
+}
+#tool-dialog header button {
+  font-size: 22px;
+  padding: 0 8px;
+}
+#tool-fields {
+  display: grid;
+  gap: 12px;
+}
+#tool-fields label {
+  display: grid;
+  gap: 5px;
+}
+#tool-fields :is(input, select, textarea) {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  width: 100%;
+  background: var(--pale);
+  color: inherit;
+  font: inherit;
+}
+#tool-fields textarea {
+  height: 116px;
+}
+#tool-results {
+  max-height: 45dvh;
+  overflow: auto;
+}
+#tool-results button,
+#tool-fields button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#tool-results small,
+#tool-form small {
+  color: var(--sub);
+  margin-top: 3px;
+}
+#tool-form .actions:has([hidden]) {
+  display: none;
+}
+#editor .wiki-note {
+  display: inline;
+  padding: 0 3px;
+  white-space: normal;
+  background: var(--hover);
+  color: var(--accent);
+}
+.plugins-off #editor .vditor-toolbar__item:has([data-type="plugins"]) {
+  display: none;
+}
+@media (max-width: 430px) {
+  .settings-tabs svg {
+    display: none;
+  }
+  #preferences {
+    padding: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #preferences input[type="checkbox"]::after {
+    transition: none;
+  }
 }

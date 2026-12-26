@@ -331,6 +331,13 @@ test(
       await page.click("#signin .primary");
       await page.click("#settings");
       await page.waitForSelector("#preferences");
+      await page.click('[data-panel="plugin-panel"]');
+      assert.equal(
+        await page.locator('#plugin-panel [role="switch"]').count(),
+        7,
+      );
+      await page.uncheck("#plug-date");
+      await page.click('[data-panel="host-panel"]');
       assert.match(await page.innerText("#host-source"), /服务器文件/);
       await page.fill("#host-token", "settings-test-secret");
       await page.fill("#host-tags", "note，笔记");
@@ -375,6 +382,7 @@ test(
       await page.check("#host-file");
       await page.click('[data-panel="editor-panel"]');
       assert.equal(await page.inputValue("#pref-delay"), "3000");
+      assert.equal(await page.isChecked("#plug-date"), false);
       assert.equal(await page.isChecked("#pref-outline"), false);
       await page.click("#pref-reset");
       await page.click("#settings-form .primary");
@@ -461,6 +469,90 @@ test(
       await slow;
       assert.equal(await page.innerText("#crumb"), "临时目录/删除.md");
       assert.equal(await page.getAttribute("#editor", "aria-busy"), null);
+      const pluginMenu = async (id) => {
+        await page.click('[data-type="plugins"]');
+        assert.equal(await page.locator('[data-plugin="date"]').count(), 0);
+        await page.click('[data-plugin="' + id + '"]');
+      };
+      await page.click(".vditor-ir [contenteditable=true]");
+      await page.keyboard.press("End");
+      await page.click('[data-type="symbols"]');
+      await page.getByRole("button", { name: "🚀", exact: true }).click();
+      await page.waitForFunction(() =>
+        document.querySelector(".vditor-ir").innerText.includes("🚀"),
+      );
+      await pluginMenu("table");
+      await page.fill("#tool-fields textarea", "项目\t金额\n苹果\t10");
+      await page.click("#tool-form .primary");
+      await page.waitForSelector(".vditor-ir table");
+      await pluginMenu("callout");
+      await page.fill("#tool-fields textarea", "提示内容");
+      await page.click("#tool-form .primary");
+      await page.waitForFunction(() =>
+        document.querySelector(".vditor-ir").innerText.includes("提示内容"),
+      );
+      await pluginMenu("links");
+      await page
+        .locator("#tool-results button")
+        .filter({ hasText: "中文 A.md" })
+        .first()
+        .click();
+      await page.waitForFunction(() =>
+        document.querySelector(".vditor-ir").innerText.includes("中文 A.md"),
+      );
+      await page.click("#save");
+      await page.waitForFunction(
+        () => document.querySelector("#status").textContent === "已保存",
+      );
+      await page.click('nav [title="中文 A.md"]', { button: "right" });
+      await page.click('[data-action="backlinks"]');
+      await page.waitForSelector("#tool-results button");
+      assert.match(await page.innerText("#tool-results"), /删除.md/);
+      await page.keyboard.press("Escape");
+      await pluginMenu("templates");
+      await page.click("#tool-results button:first-child");
+      await page.waitForFunction(() =>
+        document.querySelector(".vditor-ir").innerText.includes("会议记录"),
+      );
+      await page.click("#settings");
+      await page.click('[data-panel="plugin-panel"]');
+      await page.check("#plug-date");
+      await page.click("#settings-form .primary");
+      await page.click('[data-type="plugins"]');
+      await page.click('[data-plugin="date"]');
+      await page.click("#tool-results button:last-child");
+      await page.waitForFunction(() =>
+        document.querySelector(".vditor-ir").innerText.includes("星期"),
+      );
+      const pluginImage = "https://pichost.saboriman-note.com/plugin-test.webp";
+      await page.route(pluginImage, (r) => r.fulfill({ status: 204 }));
+      await page.click('[data-type="plugins"]');
+      await page.click('[data-plugin="image"]');
+      await page.fill("#tool-fields [name=url]", pluginImage);
+      await page.fill("#tool-fields [name=alt]", "图片测试");
+      await page.click("#tool-form .primary");
+      await page.click("#save");
+      await page.waitForFunction(
+        () => document.querySelector("#status").textContent === "已保存",
+      );
+      const pluginText = fs.readFileSync(root + "/临时目录/删除.md", "utf8");
+      for (const value of [
+        "🚀",
+        "星期",
+        "会议记录",
+        "[!NOTE]",
+        "苹果",
+        "70%",
+        "center",
+        "图片测试",
+      ])
+        assert(pluginText.includes(value), value + " 未保存 " + pluginText);
+      await page.click("#full-search");
+      await page.fill("#tool-fields input", "提示内容");
+      await page.click("#tool-form .primary");
+      await page.waitForSelector("#tool-results button");
+      assert.match(await page.innerText("#tool-results"), /删除.md/);
+      await page.keyboard.press("Escape");
       for (const [old, name, newPath] of [
         ["临时目录/删除.md", "改名", "临时目录/改名.md"],
         ["临时目录", "改名目录", "改名目录/改名.md"],
@@ -627,6 +719,9 @@ test(
           "|B|2|",
           "",
           ">>> 引用测试",
+          "",
+          "> [!TIP]",
+          "> 插件提示测试",
           "",
           "```js",
           "const value = 1;",
@@ -908,6 +1003,7 @@ test(
       await chartGuest.waitForSelector("#document .language-graphviz svg");
       await chartGuest.waitForSelector("#document .language-js .hljs-keyword");
       await chartGuest.waitForSelector("#document .language-echarts canvas");
+      await chartGuest.waitForSelector("#document .callout");
       const sharedUrl = chartGuest.url();
       async function downloadNote(tab, format, name) {
         await tab.click("#export");
@@ -918,6 +1014,7 @@ test(
         return fs.readFileSync(await file.path(), "utf8");
       }
       const html = await downloadNote(chartGuest, "html", "图表.html");
+      assert.match(html, /插件提示测试/);
       assert.match(html, /data:image\/png/);
       assert.match(html, /data:image\/svg/);
       assert.match(html, /图表测试/);

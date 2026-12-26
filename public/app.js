@@ -135,6 +135,9 @@ function finishOpening(request) {
   $("#editor").removeAttribute("aria-busy");
 }
 function destroy(keepOpening = false) {
+  notePlugins.clear();
+  $("#tool-popup").hidePopover();
+  $("#tool-dialog").close();
   if (!keepOpening) finishOpening(opening);
   documentExport.cancel();
   $("#share-dialog").close();
@@ -328,6 +331,7 @@ function showActions(item, button, x, y) {
   const locked = item.encrypted && !inside(item.path);
   const privateItem = item.encrypted || inside(item.path);
   const allowed = {
+    backlinks: !privateItem && !item.dir && notePlugins.enabled("links"),
     unlock: locked,
     rename: !locked,
     export: !locked && !item.dir,
@@ -341,6 +345,7 @@ function showActions(item, button, x, y) {
     option.onclick = run(async () => {
       actions.hidePopover();
       if (!allowed[action]) return;
+      if (action === "backlinks") return notePlugins.backlinks(item.path);
       if (action === "unlock") return choose(item);
       if (action === "rename") return renameItem(item);
       if (action === "delete") return removeItem(item);
@@ -778,6 +783,7 @@ function mount(request) {
       "link",
       "upload",
       "table",
+      ...notePlugins.toolbar(),
       "|",
       "undo",
       "redo",
@@ -788,7 +794,10 @@ function mount(request) {
     upload: { handler: upload, accept: "image/png,image/jpeg,image/webp" },
     preview: {
       render: { media: { enable: false } },
-      parse: renderYouTube,
+      parse: (preview) => {
+        renderYouTube(preview);
+        notePlugins.decorate(preview);
+      },
       markdown: { sanitize: true },
       hljs: {
         enable: true,
@@ -993,7 +1002,11 @@ $("#signin").onsubmit = async (e) => {
   }
 };
 icons();
-api("session").then(start).catch(reset);
+document.addEventListener(
+  "DOMContentLoaded",
+  () => api("session").then(start).catch(reset),
+  { once: true },
+);
 
 const shareDialog = $("#share-dialog");
 $("#export").onclick = () => {
@@ -1225,6 +1238,7 @@ $("#settings").onclick = run(async () => {
   original = info;
   applyUpload(info);
   settingsForm.reset();
+  notePlugins.settings();
   $("#host-enabled").checked = info.enabled;
   $("#host-private").checked = info.privateUpload;
   $("#provider").value = info.provider;
@@ -1312,6 +1326,7 @@ settingsForm.onsubmit = async (e) => {
       defaultOutline = $("#pref-outline").checked;
       if (ready) setOutline(defaultOutline);
     }
+    notePlugins.save();
     showExtension = $("#pref-extension").checked;
     render();
     saveDelay = Number($("#pref-delay").value);

@@ -19,6 +19,7 @@
     <script defer src="/render.js"></script>
     <script defer src="/export.js"></script>
     <script defer src="/app.js"></script>
+    <script defer src="/plugins.js"></script>
   </head>
   <body>
     <section id="login" hidden>
@@ -76,6 +77,13 @@
         <div class="field">
           <i data-lucide="search"></i
           ><input id="filter" placeholder="筛选已加载的文件" />
+          <button
+            id="full-search"
+            title="全文搜索 (Ctrl+Shift+F)"
+            aria-label="全文搜索"
+          >
+            <i data-lucide="file-search"></i>
+          </button>
         </div>
         <button id="root"><i data-lucide="library"></i>全部笔记</button>
         <nav></nav>
@@ -153,6 +161,8 @@
         <i data-lucide="lock-open"></i>解锁</button
       ><button role="menuitem" data-action="rename">
         <i data-lucide="pencil"></i>重命名</button
+      ><button role="menuitem" data-action="backlinks">
+        <i data-lucide="link-2"></i>查看反向链接</button
       ><button role="menuitem" data-action="export">
         <i data-lucide="download"></i>导出</button
       ><button role="menuitem" data-action="protect">
@@ -225,6 +235,9 @@
           </button>
           <button type="button" data-panel="editor-panel" aria-pressed="false">
             <i data-lucide="sliders-horizontal"></i>编辑器
+          </button>
+          <button type="button" data-panel="plugin-panel" aria-pressed="false">
+            <i data-lucide="puzzle"></i>插件管理
           </button>
         </div>
         <section id="host-panel">
@@ -318,11 +331,25 @@
           <p>编辑器偏好仅保存在当前浏览器。侧栏宽度会随可用空间调整。</p>
           <button type="button" id="pref-reset">恢复编辑器默认值</button>
         </section>
+        <section id="plugin-panel" hidden></section>
         <small role="status" id="settings-message"></small>
         <div class="actions">
           <button type="button" id="settings-cancel">取消</button
           ><button class="primary">保存设置</button>
         </div>
+      </form>
+    </dialog>
+    <div popover id="tool-popup"></div>
+    <dialog id="tool-dialog">
+      <form id="tool-form">
+        <header>
+          <h2></h2>
+          <button type="button" aria-label="关闭插件">×</button>
+        </header>
+        <div id="tool-fields"></div>
+        <small role="status"></small>
+        <div id="tool-results"></div>
+        <div class="actions"><button class="primary">插入</button></div>
       </form>
     </dialog>
     <div id="toast" hidden></div>

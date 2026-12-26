@@ -403,7 +403,77 @@ async function manageShare(op, q) {
   if (old?.snapshot) fs.unlinkSync(snapshotFile(old.id));
   return describe(next);
 }
+// Only walk visible, unencrypted notes. Do not build a persistent plaintext index.
+function searchNotes(q) {
+  check(typeof q.query === "string" && q.query.length <= 512);
+  const needle = q.query.trim().toLowerCase(),
+    items = [];
+  const backlink = q.backlink;
+  if (backlink) validate(backlink);
+  let scanned = 0,
+    bytes = 0,
+    truncated = false;
+  function visit(f, base) {
+    for (const item of list(f, base)) {
+      if (truncated) return;
+      if (++scanned > 5000 || items.length >= 100) {
+        truncated = true;
+        return;
+      }
+      if (item.encrypted || item.conflict) continue;
+      const file = path.join(f, item.name);
+      if (item.dir) {
+        visit(file, item.path);
+        continue;
+      }
+      const title = item.path.toLowerCase();
+      if (q.namesOnly && !backlink) {
+        if (title.includes(needle)) items.push({ path: item.path });
+        continue;
+      }
+      let content;
+      try {
+        const size = stat(file).size;
+        if (size > 5 * MB) continue;
+        if ((bytes += size) > 64 * MB) {
+          truncated = true;
+          return;
+        }
+        content = decode(raw(file, 5 * MB)).content;
+      } catch {
+        continue;
+      }
+      let index = content.toLowerCase().indexOf(needle);
+      if (backlink) {
+        if (item.path === backlink) continue;
+        const stem = backlink.replace(md, "");
+        const match = [...content.matchAll(/\[\[([^\]\n]{1,512})\]\]/g)].find(
+          (m) => {
+            const value = m[1].trim();
+            return [
+              backlink,
+              stem,
+              path.posix.basename(backlink),
+              path.posix.basename(stem),
+            ].includes(value);
+          },
+        );
+        if (!match) continue;
+        index = match.index;
+      } else if (index < 0 && !title.includes(needle)) continue;
+      items.push({
+        path: item.path,
+        snippet: content
+          .slice(Math.max(0, index - 36), index + 84)
+          .replace(/\s+/g, " "),
+      });
+    }
+  }
+  visit(root, "");
+  return { items, truncated };
+}
 export async function operate(op, q, session, token, tag) {
+  if (op === "search") return searchNotes(q);
   const create = ["files", "folders"].includes(op),
     p = create ? q.parent : q.path;
   if (p !== "") validate(p);
