@@ -47,7 +47,7 @@ if (process.argv[2] === "hash-password") {
 }
 if (!env.NOTES_ROOT && !fs.existsSync("notes"))
   fs.mkdirSync("notes", { mode: 0o700 });
-const { operate, check, recover } = await import("./storage.mjs");
+const { operate, check, recover, readShare } = await import("./storage.mjs");
 const secret = fs.readFileSync(hashFile, "utf8").trim();
 check(/^\$argon2id\$v=19\$m=65536,t=3,p=1\$[\w+/]+\$[\w+/]+$/.test(secret));
 const secure = origin.startsWith("https://");
@@ -111,6 +111,43 @@ async function api(req, res, op, q, file) {
   check(req.headers.origin === origin, 403, "请检查 PUBLIC_ORIGIN");
   if (req.method === "PUT" && op === "files") op = "save";
   else check(req.method === "POST" && op !== "save", 405);
+  if (op === "shared") {
+    check(
+      typeof q.id === "string" && /^[a-f0-9]{64}$/.test(q.id),
+      404,
+      "分享不存在或已取消",
+    );
+    const rate = "share:" + req.socket.remoteAddress + ":" + q.id;
+    const attempt = attempts.get(rate) || {
+      count: 0,
+      end: Date.now() + 300000,
+    };
+    if (q.password !== undefined) {
+      check(
+        typeof q.password === "string" &&
+          q.password.length > 0 &&
+          q.password.length <= 1024,
+      );
+      if (attempt.count >= 5) {
+        res.setHeader(
+          "Retry-After",
+          String(Math.ceil((attempt.end - Date.now()) / 1000)),
+        );
+        check(false, 429, "尝试过多，请稍后重试");
+      }
+    }
+    try {
+      const result = await readShare(q.id, q.password);
+      if (!result.requiresPassword) attempts.delete(rate);
+      return result;
+    } catch (err) {
+      if (err.status === 403) {
+        attempt.count++;
+        attempts.set(rate, attempt);
+      }
+      throw err;
+    }
+  }
   if (op !== "login") {
     check(s, 401, "请重新登录");
     check(s.csrf === req.headers["x-csrf-token"], 403);
@@ -197,7 +234,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; img-src 'self' blob: data: " +
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-src https://www.youtube-nocookie.com/embed/; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; img-src 'self' blob: data: " +
       hosts.map((h) => "https://" + h).join(" "),
   );
   try {
@@ -238,6 +275,9 @@ const server = http.createServer(async (req, res) => {
     }
     const assets = {
       "/": "public/index.html",
+      "/share": "public/share.html",
+      "/share.js": "public/share.js",
+      "/render.js": "public/render.js",
       "/app.js": "public/app.js",
       "/style.css": "public/style.css",
       "/icons.js": "node_modules/lucide/dist/umd/lucide.min.js",

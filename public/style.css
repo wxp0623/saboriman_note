@@ -251,6 +251,24 @@ h2 {
 #editor .vditor-preview::-webkit-scrollbar {
   display: block;
 }
+#editor .youtube-play {
+  margin-block: 8px;
+  color: var(--link, var(--accent));
+  border: 1px solid var(--line);
+  background: var(--pale);
+}
+#editor .youtube-play:hover {
+  background: var(--hover);
+}
+#editor iframe.youtube-player {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 200px;
+  margin-block: 12px;
+  border: 0;
+  background: black;
+}
 #editor .vditor-content {
   min-height: 0;
 }
@@ -532,4 +550,59 @@ textarea {
 }
 #editor .vditor-reset li::marker {
   color: var(--link, var(--accent));
+}
+#share-dialog header,
+.reader header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#share-dialog p,
+#share-access,
+.reader header span {
+  color: var(--sub);
+  font-size: 13px;
+}
+#share-dialog .field {
+  margin-top: 12px;
+}
+#share-form .primary {
+  width: 100%;
+}
+#share-feedback {
+  color: var(--ink);
+}
+#share-revoke {
+  color: #c25437;
+}
+#share-renew {
+  background: var(--hover);
+}
+.reader header {
+  max-width: 920px;
+  margin: auto;
+  padding: 0 6%;
+  border-bottom: 1px solid var(--line);
+}
+.reader #filename {
+  max-width: 920px;
+  margin: 36px auto 0;
+  padding: 0 6%;
+  overflow-wrap: anywhere;
+  font-size: 24px;
+}
+.reader #document {
+  overflow-wrap: anywhere;
+  padding-bottom: 80px !important;
+}
+.reader #document img {
+  max-width: 100%;
+}
+.reader
+  #document
+  :is(.language-mermaid, .language-graphviz, .language-flowchart) {
+  overflow: auto;
+}
+.reader #editor {
+  overflow: visible;
 }

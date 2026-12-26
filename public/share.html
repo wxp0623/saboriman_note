@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex,nofollow" />
+    <title>只读分享 · saboriman</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/vditor/dist/index.css" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/clean.js"></script>
+    <script defer src="/json5.js"></script>
+    <script defer src="/vditor/dist/index.min.js"></script>
+    <script defer src="/render.js"></script>
+    <script defer src="/share.js"></script>
+  </head>
+  <body class="reader">
+    <section id="login">
+      <form id="signin">
+        <h1>saboriman</h1>
+        <p id="message" role="status">正在打开分享…</p>
+        <div id="gate" hidden>
+          <label for="password">分享密码</label>
+          <div class="field">
+            <input
+              id="password"
+              type="password"
+              required
+              autocomplete="off"
+              maxlength="1024"
+              placeholder="输入密码查看文档"
+            />
+          </div>
+          <button class="primary">查看文档</button>
+        </div>
+        <small id="error" role="alert"></small>
+      </form>
+    </section>
+    <section id="reader" hidden>
+      <header><b class="logo">saboriman</b><span>只读分享</span></header>
+      <div id="editor">
+        <h2 id="filename"></h2>
+        <div id="document"></div>
+      </div>
+    </section>
+    <div id="toast" hidden></div>
+  </body>
+</html>

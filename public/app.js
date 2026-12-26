@@ -124,6 +124,8 @@ new MutationObserver(syncCharts).observe($("#editor"), {
   attributeFilter: ["data-processed"],
 });
 function destroy() {
+  $("#share-dialog").close();
+  previewVisibility.disconnect();
   clearTimeout(timer);
   epoch++;
   ready = false;
@@ -205,6 +207,7 @@ function render() {
   hide("#lock", !grant);
   hide("#protect", !selected || !!inside(selected));
   $("#protect").title = "加密 " + selected;
+  hide("#share", !doc);
   $("#save").disabled = !doc;
   $("#outline").disabled = !doc;
 }
@@ -542,85 +545,6 @@ for (const type of ["paste", "dragover", "drop"]) {
     true,
   );
 }
-// Some exports escape both the opening parenthesis and the protocol colon.
-// Leave examples in code blocks and inline code untouched.
-function normalizePicHostImages(markdown) {
-  if (!markdown.includes("]\\(")) return markdown;
-  let fence = "";
-  return markdown
-    .split("\n")
-    .map((line) => {
-      const marker = line.match(/^ {0,3}([\x60]{3,}|~{3,})(.*)$/);
-      if (marker) {
-        if (!fence) fence = marker[1];
-        else if (marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
-        return line;
-      }
-      if (fence || /^(?: {4}|\t)/.test(line)) return line;
-      return line.replace(
-        /(\x60+).*?\1|(!\[[^\]\n]*\])\\\(https\\?:\/\/pichost\.saboriman-note\.com\/([^\s()<>\\]+)\\?\)/gi,
-        (match, code, label, path) =>
-          code
-            ? match
-            : label + "(https://pichost.saboriman-note.com/" + path + ")",
-      );
-    })
-    .join("\n");
-}
-window.renderGraphviz = async (element, dot) => {
-  let worker, timer;
-  try {
-    worker = new Worker("/vditor/dist/js/graphviz/full.render.js");
-    const viz = new window.Viz({ worker });
-    const svg = await Promise.race([
-      viz.renderSVGElement(dot),
-      new Promise((_, reject) => {
-        worker.onerror = () => reject(new Error("渲染器加载失败"));
-        timer = setTimeout(() => reject(new Error("渲染超时")), 15000);
-      }),
-    ]);
-    if (!element.isConnected) return;
-    element.replaceChildren(
-      DOMPurify.sanitize(svg.outerHTML, {
-        USE_PROFILES: { svg: true },
-        FORBID_TAGS: ["style", "foreignObject", "image"],
-        RETURN_DOM_FRAGMENT: true,
-      }),
-    );
-  } catch (error) {
-    element.textContent = "Graphviz 渲染失败：" + (error.message || error);
-    element.classList.add("vditor-reset--error");
-  } finally {
-    clearTimeout(timer);
-    worker?.terminate();
-  }
-};
-
-// Vditor's inline copy handlers are blocked by the site's script policy.
-function bindCodeCopy(code, menu) {
-  const button = menu.querySelector("span");
-  const source = menu.querySelector("textarea");
-  button.removeAttribute("onmouseover");
-  button.removeAttribute("onclick");
-  button.addEventListener("click", async (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(source.value);
-      } else {
-        // The LAN HTTP deployment does not have the secure Clipboard API.
-        source.select();
-        const copied = document.execCommand("copy");
-        source.blur();
-        if (!copied) throw Error();
-      }
-      tell("代码已复制");
-    } catch {
-      tell("浏览器未允许复制，请选中代码手动复制");
-    }
-  });
-}
 function mount() {
   hide("#blank");
   hide("#editor", false);
@@ -661,6 +585,8 @@ function mount() {
     ],
     upload: { handler: upload, accept: "image/png,image/jpeg,image/webp" },
     preview: {
+      render: { media: { enable: false } },
+      parse: renderYouTube,
       markdown: { sanitize: true },
       hljs: {
         enable: true,
@@ -671,23 +597,7 @@ function mount() {
         current: dark ? "dark" : "light",
         path: "/vditor/dist/css/content-theme",
       },
-      transform: (html) =>
-        DOMPurify.sanitize(html, {
-          USE_PROFILES: { html: true },
-          FORBID_TAGS: [
-            "style",
-            "form",
-            "iframe",
-            "object",
-            "embed",
-            "video",
-            "audio",
-            "base",
-            "meta",
-            "link",
-          ],
-          FORBID_ATTR: ["style", "srcset"],
-        }),
+      transform: cleanMarkdown,
     },
     outline: { enable: true, position: "right" },
     input: () => {
@@ -835,3 +745,108 @@ $("#signin").onsubmit = async (e) => {
 };
 icons();
 api("session").then(start).catch(reset);
+
+const shareDialog = $("#share-dialog");
+$("#share-close").onclick = () => shareDialog.close();
+shareDialog.onclose = () => {
+  $("#share-password").value = "";
+  $("#share-url").value = "";
+  $("#share-name").textContent = "";
+  $("#share-form").onsubmit = null;
+  $("#share-renew").onclick = $("#share-revoke").onclick = null;
+};
+$("#share-copy").onclick = async () => {
+  const input = $("#share-url");
+  input.select();
+  try {
+    if (navigator.clipboard?.writeText)
+      await navigator.clipboard.writeText(input.value);
+    else if (!document.execCommand("copy")) throw Error();
+    $("#share-feedback").textContent = "链接已复制";
+  } catch {
+    $("#share-feedback").textContent = "已选中链接，请手动复制";
+  }
+};
+$("#share").onclick = run(async () => {
+  const target = doc;
+  await save();
+  if (!target || target !== doc) return;
+  const path = target.path;
+  const encrypted = !!inside(path);
+  let current = await api("share/status", { path });
+  if (target !== doc || shareDialog.open) return;
+  const protect = $("#share-private"),
+    pw = $("#share-password"),
+    feedback = $("#share-feedback");
+  $("#share-name").textContent = path;
+  $("#share-help").textContent = encrypted
+    ? "仅分享此刻的加密副本，后续修改不会同步。请使用独立的分享密码。"
+    : "访客只能查看此文档，刷新后可看到最新保存的内容。";
+  function configure() {
+    pw.hidden = !protect.checked;
+    pw.required = protect.checked;
+    $("#share-warning").textContent =
+      (current.id ? "重新生成将使旧链接失效。" : "") +
+      (protect.checked
+        ? "每次打开链接都需输入密码。"
+        : "任何拿到链接的人都能查看正文。");
+  }
+  function show() {
+    feedback.textContent = "";
+    pw.value = "";
+    protect.disabled = encrypted;
+    protect.checked = encrypted || !!current.protected;
+    hide("#share-current", !current.id);
+    hide("#share-form", !!current.id);
+    $("#share-access").textContent = current.protected
+      ? "只读 · 密码保护"
+      : "只读 · 持有链接即可查看";
+    $("#share-url").value = current.id
+      ? location.origin + "/share#" + current.id
+      : "";
+    configure();
+  }
+  async function update(action) {
+    const controls = shareDialog.querySelectorAll("button, input");
+    controls.forEach((el) => (el.disabled = true));
+    feedback.textContent = "处理中…";
+    try {
+      const result = await api(
+        "share/" + action,
+        {
+          path,
+          previous: current.id || null,
+          password: protect.checked ? pw.value : "",
+        },
+        target.etag,
+      );
+      if (!shareDialog.open || doc !== target) return;
+      current = result;
+      show();
+      if (action === "revoke")
+        feedback.textContent = "已取消分享，原链接已失效";
+    } catch (err) {
+      feedback.textContent = err.message;
+    } finally {
+      controls.forEach((el) => (el.disabled = false));
+      protect.disabled = encrypted;
+    }
+  }
+  protect.onchange = configure;
+  $("#share-renew").onclick = () => {
+    hide("#share-current");
+    hide("#share-form", false);
+    feedback.textContent = "";
+    configure();
+  };
+  $("#share-revoke").onclick = () => {
+    if (confirm("取消分享后，原链接将无法再读取此文档。确定取消？"))
+      update("revoke");
+  };
+  $("#share-form").onsubmit = (e) => {
+    e.preventDefault();
+    update("create");
+  };
+  show();
+  shareDialog.showModal();
+});

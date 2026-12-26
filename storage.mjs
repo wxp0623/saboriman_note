@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, randomBytes } from "node:crypto";
+import { hash as hashPassword, verify } from "@node-rs/argon2";
 import { Encrypter, Decrypter } from "age-encryption";
 import tar from "tar-stream";
 import { buffer } from "node:stream/consumers";
@@ -301,6 +302,109 @@ export function recover() {
   fs.unlinkSync(journal);
   sync(internal);
 }
+// Only the serialized server request queue accesses this index. Public
+// requests never supply the filesystem path, session, or unlock handle.
+const indexFile = path.join(internal, "shares.json");
+function shareIndex() {
+  check(stat(internal).isDirectory());
+  const bytes = fs.existsSync(indexFile) ? raw(indexFile, 5 * MB) : null;
+  const records = bytes ? JSON.parse(bytes) : [];
+  function commit() {
+    const next = Buffer.from(JSON.stringify(records));
+    check(next.length <= 5 * MB, 413, "分享数量已达上限");
+    write(indexFile, next, bytes && hash(bytes));
+  }
+  return { records, commit };
+}
+function snapshotFile(id) {
+  check(/^[a-f0-9]{64}$/.test(id));
+  return path.join(internal, "share-" + id + ".age");
+}
+function revokeBeforeEncryption(p) {
+  const { records, commit } = shareIndex();
+  let changed = false;
+  for (let i = records.length - 1; i >= 0; i--) {
+    const src = records[i].path;
+    if (src === p || src?.startsWith(p + "/")) {
+      records.splice(i, 1);
+      changed = true;
+    }
+  }
+  if (changed) commit();
+}
+export async function readShare(id, password) {
+  const record = shareIndex().records.find((r) => r.id === id);
+  check(record, 404, "分享不存在或已取消");
+  if (record.protected && password === undefined)
+    return { requiresPassword: true };
+  if (record.snapshot) {
+    const encrypted = raw(snapshotFile(id));
+    try {
+      const bytes = await open(encrypted, password, false);
+      return { name: "加密文档", content: decode(bytes).content };
+    } catch {
+      check(false, 403, "分享密码错误或分享已失效");
+    }
+  }
+  if (record.protected)
+    check(await verify(record.digest, password), 403, "分享密码错误");
+  try {
+    const doc = await operate(
+      "read",
+      { path: record.path },
+      { keys: new Map() },
+    );
+    return { name: path.posix.basename(record.path), content: doc.content };
+  } catch {
+    check(false, 404, "分享不存在或已取消");
+  }
+}
+async function manageShare(op, q, bytes, pass) {
+  const { records, commit } = shareIndex();
+  const key = hash(q.path);
+  const index = records.findIndex((r) => r.key === key);
+  const old = records[index];
+  const describe = (r) =>
+    r ? { id: r.id, protected: r.protected, snapshot: r.snapshot } : {};
+  if (op === "share/status") return describe(old);
+  check(
+    (old?.id ?? null) === q.previous,
+    409,
+    "分享已变更，请重新打开分享窗口",
+  );
+  if (old) records.splice(index, 1);
+  let next;
+  if (op === "share/create") {
+    const pw = q.password ?? "";
+    check(
+      typeof pw === "string" &&
+        pw.length <= 1024 &&
+        (!pw || Array.from(pw.trim()).length >= 8),
+      400,
+      "分享密码至少 8 位",
+    );
+    check(!pass || (pw && pw !== pass), 400, "请设置与加密密码不同的分享密码");
+    const id = randomBytes(32).toString("hex");
+    next = { id, key, protected: !!pw, snapshot: !!pass };
+    if (pass) {
+      // Re-encrypt only this document. Never persist its vault password or inner path.
+      write(snapshotFile(id), await seal(bytes, pw));
+    } else {
+      next.path = q.path;
+      if (pw)
+        next.digest = await hashPassword(pw, {
+          memoryCost: 65536,
+          timeCost: 3,
+          parallelism: 1,
+          algorithm: 2,
+        });
+    }
+    records.push(next);
+  }
+  commit();
+  if (old?.snapshot) fs.unlinkSync(snapshotFile(old.id));
+  return describe(next);
+}
 export async function operate(op, q, session, token, tag) {
   const create = ["files", "folders"].includes(op),
     p = create ? q.parent : q.path;
@@ -426,6 +530,7 @@ export async function operate(op, q, session, token, tag) {
       verified = await open(b, q.password, dir);
     check(plain.equals(dir ? await pack(verified) : verified));
     match(info.digest, snapshot(f, p, dir).digest);
+    revokeBeforeEncryption(p);
     write(
       journal,
       Buffer.from(
@@ -443,10 +548,15 @@ export async function operate(op, q, session, token, tag) {
     }
     return {};
   }
-  check(!dir && ["read", "save", "images"].includes(op));
+  const sharing = ["share/status", "share/create", "share/revoke"].includes(op);
+  check(!dir && (sharing || ["read", "save", "images"].includes(op)));
   const bytes = vault ? (key ? map.get(key) : map) : raw(f, 5 * MB),
     doc = decode(bytes);
   etag ??= hash(bytes);
+  if (sharing) {
+    if (op === "share/create") match(tag, etag);
+    return manageShare(op, q, bytes, pass);
+  }
   if (op === "images") return !!vault;
   if (op === "read") return { ...doc, etag };
   match(tag, etag);

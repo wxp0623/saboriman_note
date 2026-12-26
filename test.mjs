@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { hash } from "@node-rs/argon2";
 import { chromium } from "playwright-core";
 const root = (process.env.NOTES_ROOT = fs.mkdtempSync("test-data-"));
-const { operate, recover } = await import("./storage.mjs");
+const { operate, recover, readShare } = await import("./storage.mjs");
 const s = { keys: new Map() },
   password = randomUUID().slice(0, 8);
 recover();
@@ -67,6 +67,51 @@ test("转换、错密、子目录和加密保存", async () => {
   await assert.rejects(operate("read", file, { keys: new Map() }, token), {
     status: 423,
   });
+  const latest = await operate("read", file, s, token);
+  const req = { path: file.path, previous: null };
+  await assert.rejects(operate("share/create", req, s, token, latest.etag), {
+    status: 400,
+  });
+  const pw = randomUUID();
+  const share = await operate(
+    "share/create",
+    { ...req, password: pw },
+    s,
+    token,
+    latest.etag,
+  );
+  assert.equal(share.snapshot, true);
+  assert.deepEqual(await readShare(share.id), { requiresPassword: true });
+  assert.equal((await readShare(share.id, pw)).content, "secret note");
+  for (const name of fs.readdirSync(root + "/.vditor-internal")) {
+    const data = fs.readFileSync(root + "/.vditor-internal/" + name);
+    for (const word of [pw, "secret note", "二月"])
+      assert(!data.includes(word));
+  }
+  await operate(
+    "share/revoke",
+    { path: file.path, previous: share.id },
+    s,
+    token,
+  );
+  await assert.rejects(readShare(share.id, pw), { status: 404 });
+});
+test("普通分享同步更新，加密后原链接失效", async () => {
+  const path = "公开.md";
+  fs.writeFileSync(root + "/" + path, "first");
+  const { etag } = await operate("read", { path }, s);
+  const { id } = await operate(
+    "share/create",
+    { path, previous: null },
+    s,
+    null,
+    etag,
+  );
+  fs.writeFileSync(root + "/" + path, "second");
+  assert.equal((await readShare(id)).content, "second");
+  const { digest } = await operate("encrypt/inspect", { path }, s);
+  await operate("encrypt", { path, password, digest }, s);
+  await assert.rejects(readShare(id), { status: 404 });
 });
 test(
   "浏览器登录、新建、保存和退出",
@@ -144,7 +189,7 @@ test(
       const imageNote =
         "# 图片示例\n\n![cloudflare.png]\\(https\\://pichost.saboriman-note.com/2026/12/eeclPWmaSQsa.webp)\n\n![正常链接](" +
         imageURL +
-        ")\n";
+        ")\n\n[官方示例](https://www.youtube.com/watch?v=M7lc1UVf-VE)\n\n[短链接](https://youtu.be/M7lc1UVf-VE?t=1m5s)\n\n[无效地址](https://example.org/watch?v=M7lc1UVf-VE)\n";
       fs.writeFileSync(root + "/图片.md", imageNote);
       await page.click("#refresh");
       await page.click('button[title="图片.md"]');
@@ -163,8 +208,71 @@ test(
         }, selector);
       await checkImages(".vditor-ir");
       await page.click('[data-type="edit-mode"]');
-      await page.click('[data-mode="sv"]');
+      await page.locator('[data-mode="sv"]').dispatchEvent("click");
       await checkImages(".vditor-preview");
+      const play = page.locator(".vditor-preview .youtube-play");
+      assert.equal(await play.count(), 2);
+      assert.equal(await page.locator(".youtube-player").count(), 0);
+      const embed = "https://www.youtube-nocookie.com/embed/M7lc1UVf-VE";
+      if (process.env.LIVE_YOUTUBE) {
+        await page.unrouteAll();
+        page.on("requestfailed", (r) => {
+          if (r.url().includes("videoplayback"))
+            console.log("stream", r.failure()?.errorText);
+        });
+        page.on("response", (r) => {
+          if (r.url().includes("videoplayback"))
+            console.log(
+              "stream status",
+              r.status(),
+              r.headers()["content-type"],
+            );
+        });
+      }
+      if (!process.env.LIVE_YOUTUBE) {
+        await page.route(embed + "**", (route) =>
+          route.fulfill({ contentType: "text/html", body: "test" }),
+        );
+      }
+      const request = page.waitForRequest((r) => r.url().startsWith(embed), {
+        timeout: 6000,
+      });
+      await play.nth(1).click();
+      const frameRequest = await request;
+      assert.equal(new URL(frameRequest.url()).searchParams.get("start"), null);
+      assert.equal(frameRequest.headers().referer, url + "/");
+      if (process.env.LIVE_YOUTUBE) {
+        const response = await frameRequest.response();
+        console.log("YouTube embed HTTP", response?.status());
+        const player = page.frameLocator(".youtube-player");
+        await player
+          .locator("video")
+          .waitFor({ state: "attached", timeout: 15000 });
+        await player.locator("video").evaluate((v) => (v.muted = true));
+        const video = player.locator("video");
+        await page.locator(".youtube-player").scrollIntoViewIfNeeded();
+        const start = player.locator(".ytp-large-play-button").first();
+        if (await start.isVisible())
+          await start.click({ timeout: 2000 }).catch(() => {});
+        const playback = await video.evaluate(async (v) => {
+          for (let i = 0; i < 16; i++) {
+            if (v.readyState >= 2 && !v.paused && v.currentTime > 1.5) break;
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+          return {
+            time: v.currentTime,
+            paused: v.paused,
+            ready: v.readyState,
+            error: v.error?.code,
+          };
+        });
+        console.log("Player", playback);
+        if (!playback.ready)
+          console.log((await player.locator("body").innerText()).slice(0, 300));
+        assert.ok(
+          playback.time > 1.5 && !playback.paused && playback.ready >= 2,
+        );
+      }
       assert(await page.isVisible(".vditor-outline"));
       assert.equal(fs.readFileSync(root + "/图片.md", "utf8"), imageNote);
       fs.writeFileSync(
@@ -256,7 +364,7 @@ test(
       await checkHighlight(".vditor-wysiwyg");
       await checkScrollEdge(".vditor-wysiwyg > pre.vditor-reset");
       await page.click('[data-type="edit-mode"]');
-      await page.click('[data-mode="sv"]');
+      await page.locator('[data-mode="sv"]').dispatchEvent("click");
       await page.waitForSelector(".vditor-preview .language-flowchart svg");
       assert.equal(await page.inputValue("#theme"), "ocean");
       await page.waitForSelector(".vditor-preview .language-echarts canvas");
@@ -369,6 +477,17 @@ test(
         });
       }
       await page.setViewportSize({ width: 1280, height: 720 });
+      await page.click("#share");
+      await page.click("#share-form button");
+      await page.waitForSelector("#share-url");
+      const chartGuest = await browser.newPage();
+      chartGuest.setDefaultTimeout(7000);
+      await chartGuest.goto(await page.inputValue("#share-url"));
+      await chartGuest.waitForSelector("#document .language-graphviz svg");
+      await chartGuest.waitForSelector("#document .language-js .hljs-keyword");
+      await chartGuest.waitForSelector("#document .language-echarts canvas");
+      await chartGuest.close();
+      await page.click("#share-close");
       await page.click("aside .new");
       await page.fill("[name=name]", "测试");
       await page.click("#modal .primary");
@@ -380,6 +499,65 @@ test(
         fs.readFileSync(root + "/测试.md", "utf8"),
         /hello markdown/,
       );
+      await page.click("#share");
+      await page.click("#share-form button");
+      await page.waitForSelector("#share-url");
+      const openLink = await page.inputValue("#share-url");
+      const guest = await browser.newPage();
+      guest.setDefaultTimeout(6000);
+      guest.on("pageerror", (err) => console.log("guest", err.message));
+      await guest.goto(openLink);
+      await guest.getByText("hello markdown").waitFor();
+      assert.equal(
+        await guest.locator("[contenteditable=true], #save").count(),
+        0,
+      );
+      await page.click("#share-renew");
+      await page.check("#share-private");
+      await page.fill("#share-password", "guest123");
+      await page.click("#share-form button");
+      await page.waitForSelector("#share-url");
+      const link = await page.inputValue("#share-url");
+      assert.notEqual(link, openLink);
+      await guest.reload();
+      await guest.getByText("分享不存在或已取消").waitFor();
+      await guest.goto(link);
+      await guest.waitForSelector("#gate");
+      assert.equal(await guest.locator("#document").textContent(), "");
+      await guest.fill("#password", "wrong");
+      await guest.click("#gate button");
+      await guest.getByText("分享密码错误").waitFor();
+      await guest.fill("#password", "guest123");
+      await guest.click("#gate button");
+      await guest.getByText("hello markdown").waitFor();
+      assert.equal((await guest.context().cookies()).length, 0);
+      for (const [method, op] of [
+        ["PUT", "files"],
+        ["POST", "tree"],
+        ["POST", "read"],
+        ["POST", "share/create"],
+      ]) {
+        const response = await guest.request.fetch(url + "/api/v1/" + op, {
+          method,
+          headers: { Origin: url },
+          data: {
+            id: link.split("#")[1],
+            password: "guest123",
+            path: "测试.md",
+            content: "changed",
+          },
+        });
+        assert.equal(response.status(), 401);
+      }
+      await guest.reload();
+      await guest.waitForSelector("#gate");
+      page.once("dialog", (d) => d.accept());
+      await page.click("#share-revoke");
+      await page.waitForSelector("#share-form");
+      await guest.reload();
+      await guest.getByText("分享不存在或已取消").waitFor();
+      await guest.close();
+      await page.click("#share-close");
       await page.click('[data-type="preview"]');
       await page.waitForSelector(".vditor-preview .vditor-reset");
       const backgrounds = new Set();

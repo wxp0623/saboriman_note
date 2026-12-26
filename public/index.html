@@ -16,6 +16,7 @@
     <script defer src="/clean.js"></script>
     <script defer src="/json5.js"></script>
     <script defer src="/vditor/dist/index.min.js"></script>
+    <script defer src="/render.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -105,6 +106,7 @@
           ><span id="crumb"></span>
           <button id="protect" title="加密所选项目" hidden>
             <i data-lucide="shield-plus"></i>加密</button
+          ><button id="share" hidden><i data-lucide="share-2"></i>分享</button
           ><button id="lock" hidden><i data-lucide="lock"></i>上锁</button
           ><button id="save" class="primary">
             <i data-lucide="save"></i>保存</button
@@ -139,6 +141,42 @@
           ><button class="primary">确定</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="share-dialog" aria-labelledby="share-title">
+      <header>
+        <h2 id="share-title">分享只读链接</h2>
+        <button id="share-close" aria-label="关闭">
+          <i data-lucide="x"></i>
+        </button>
+      </header>
+      <b id="share-name"></b>
+      <p id="share-help"></p>
+      <section id="share-current" hidden>
+        <b id="share-access"></b>
+        <div class="field">
+          <input readonly id="share-url" aria-label="分享链接" />
+          <button id="share-copy">复制链接</button>
+        </div>
+        <div class="actions">
+          <button id="share-revoke">取消分享</button>
+          <button id="share-renew">重新生成</button>
+        </div>
+      </section>
+      <form id="share-form">
+        <label><input id="share-private" type="checkbox" /> 需要分享密码</label>
+        <input
+          id="share-password"
+          class="field"
+          type="password"
+          autocomplete="new-password"
+          placeholder="至少 8 位，请单独发送给访客"
+          maxlength="1024"
+          hidden
+        />
+        <p id="share-warning"></p>
+        <button class="primary">生成链接</button>
+      </form>
+      <small id="share-feedback" role="status"></small>
     </dialog>
     <div id="toast" hidden></div>
   </body>
