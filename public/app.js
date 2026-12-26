@@ -567,6 +567,60 @@ function normalizePicHostImages(markdown) {
     })
     .join("\n");
 }
+window.renderGraphviz = async (element, dot) => {
+  let worker, timer;
+  try {
+    worker = new Worker("/vditor/dist/js/graphviz/full.render.js");
+    const viz = new window.Viz({ worker });
+    const svg = await Promise.race([
+      viz.renderSVGElement(dot),
+      new Promise((_, reject) => {
+        worker.onerror = () => reject(new Error("渲染器加载失败"));
+        timer = setTimeout(() => reject(new Error("渲染超时")), 15000);
+      }),
+    ]);
+    if (!element.isConnected) return;
+    element.replaceChildren(
+      DOMPurify.sanitize(svg.outerHTML, {
+        USE_PROFILES: { svg: true },
+        FORBID_TAGS: ["style", "foreignObject", "image"],
+        RETURN_DOM_FRAGMENT: true,
+      }),
+    );
+  } catch (error) {
+    element.textContent = "Graphviz 渲染失败：" + (error.message || error);
+    element.classList.add("vditor-reset--error");
+  } finally {
+    clearTimeout(timer);
+    worker?.terminate();
+  }
+};
+
+// Vditor's inline copy handlers are blocked by the site's script policy.
+function bindCodeCopy(code, menu) {
+  const button = menu.querySelector("span");
+  const source = menu.querySelector("textarea");
+  button.removeAttribute("onmouseover");
+  button.removeAttribute("onclick");
+  button.addEventListener("click", async (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(source.value);
+      } else {
+        // The LAN HTTP deployment does not have the secure Clipboard API.
+        source.select();
+        const copied = document.execCommand("copy");
+        source.blur();
+        if (!copied) throw Error();
+      }
+      tell("代码已复制");
+    } catch {
+      tell("浏览器未允许复制，请选中代码手动复制");
+    }
+  });
+}
 function mount() {
   hide("#blank");
   hide("#editor", false);
@@ -608,7 +662,11 @@ function mount() {
     upload: { handler: upload, accept: "image/png,image/jpeg,image/webp" },
     preview: {
       markdown: { sanitize: true },
-      hljs: { enable: false },
+      hljs: {
+        enable: true,
+        style: dark ? "github-dark" : "github",
+        renderMenu: bindCodeCopy,
+      },
       theme: {
         current: dark ? "dark" : "light",
         path: "/vditor/dist/css/content-theme",
@@ -661,7 +719,11 @@ function applyTheme() {
   const dark = themeSelect.selectedOptions[0].hasAttribute("data-dark");
   document.body.dataset.theme = themeSelect.value;
   document.body.classList.toggle("dark", dark);
-  editor?.setTheme(dark ? "dark" : "classic", dark ? "dark" : "light");
+  editor?.setTheme(
+    dark ? "dark" : "classic",
+    dark ? "dark" : "light",
+    dark ? "github-dark" : "github",
+  );
 }
 const themeKey = "saboriman.theme";
 try {

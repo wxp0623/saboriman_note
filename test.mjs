@@ -172,10 +172,33 @@ test(
         [
           "图表测试",
           "",
+          "```graphviz",
+          "digraph finite_state_machine {",
+          "    rankdir=LR;",
+          '    size="8,5"',
+          "    node [shape = doublecircle]; S;",
+          "    node [shape = point ]; qi",
+          "",
+          "    node [shape = circle];",
+          "    qi -> S;",
+          '    S  -> q1 [ label = "a" ];',
+          '    S  -> S  [ label = "a" ];',
+          '    q1 -> S  [ label = "a" ];',
+          '    q1 -> q2 [ label = "ddb" ];',
+          '    q2 -> q1 [ label = "b" ];',
+          '    q2 -> q2 [ label = "b" ];',
+          "}",
+          "```",
+          "",
           ">>> 引用测试",
           "",
           "```js",
           "const value = 1;",
+          "```",
+          "",
+          "```python",
+          "def hello():",
+          "    return '你好'",
           "```",
           "",
           "```echarts",
@@ -200,15 +223,64 @@ test(
       );
       await page.click("#refresh");
       await page.click('button[title="图表.md"]');
+      await page.setViewportSize({ width: 1920, height: 720 });
+      async function checkScrollEdge(selector) {
+        const scroll = page.locator(selector);
+        const outline = await page.locator(".vditor-outline").boundingBox();
+        const box = await scroll.boundingBox();
+        assert.ok(Math.abs(box.x + box.width - outline.x) <= 1, selector);
+        assert.ok(
+          await scroll.evaluate((el) => el.scrollHeight > el.clientHeight),
+        );
+      }
       await page.waitForSelector(".language-flowchart svg");
       await page.waitForSelector(".vditor-ir .language-echarts canvas");
       await page.waitForSelector(".vditor-ir .language-mermaid svg .task");
+      async function checkHighlight(mode) {
+        const svg = page.locator(mode + " .language-graphviz svg");
+        await svg.waitFor({ state: "visible" });
+        assert.equal(await svg.locator("g.node").count(), 4);
+        assert.equal(await svg.locator("g.edge").count(), 7);
+        assert.equal(await svg.locator("g.node ellipse").count(), 5);
+        assert.deepEqual(
+          (await svg.locator("g.edge text").allTextContents()).sort(),
+          ["a", "a", "a", "b", "b", "ddb"],
+        );
+        await page.waitForSelector(mode + " .language-js .hljs-keyword");
+        await page.waitForSelector(mode + " .language-python .hljs-string");
+      }
+      await checkHighlight(".vditor-ir");
+      await checkScrollEdge(".vditor-ir > pre.vditor-reset");
+      await page.click('[data-type="edit-mode"]');
+      await page.click('[data-mode="wysiwyg"]');
+      await checkHighlight(".vditor-wysiwyg");
+      await checkScrollEdge(".vditor-wysiwyg > pre.vditor-reset");
       await page.click('[data-type="edit-mode"]');
       await page.click('[data-mode="sv"]');
       await page.waitForSelector(".vditor-preview .language-flowchart svg");
       assert.equal(await page.inputValue("#theme"), "ocean");
       await page.waitForSelector(".vditor-preview .language-echarts canvas");
       await page.waitForSelector(".vditor-preview .language-mermaid svg .task");
+      await checkHighlight(".vditor-preview");
+      await checkScrollEdge(".vditor-preview");
+      const copied = await page.evaluate(async () => {
+        let text;
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: {
+            writeText: async (value) => {
+              text = value;
+            },
+          },
+        });
+        document
+          .querySelector(".vditor-preview .language-js")
+          .parentElement.querySelector(".vditor-copy span")
+          .click();
+        delete navigator.clipboard;
+        return text;
+      });
+      assert.equal(copied.trim(), "const value = 1;");
       for (const selector of ["blockquote", "pre > code.language-js"]) {
         const padding = await page
           .locator(".vditor-preview " + selector)
@@ -241,6 +313,19 @@ test(
       ]) {
         await page.setViewportSize({ width, height });
         await page.selectOption("#theme", theme);
+        await page.waitForFunction((dark) => {
+          const code = document.querySelector(".vditor-preview .language-js");
+          const keyword = code?.querySelector(".hljs-keyword");
+          const style = document.querySelector("#vditorHljsStyle");
+          return (
+            keyword &&
+            style?.sheet &&
+            style.href.endsWith(
+              dark ? "/github-dark.min.css" : "/github.min.css",
+            ) &&
+            getComputedStyle(keyword).color !== getComputedStyle(code).color
+          );
+        }, theme === "ocean");
         const source = await page.locator(".vditor-sv").boundingBox();
         const preview = await page.locator(".vditor-preview").boundingBox();
         assert.equal(source.y, preview.y);

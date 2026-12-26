@@ -240,6 +240,17 @@ h2 {
   margin: 0 auto;
   padding: 32px 6% !important;
 }
+/* Center the text inside a full-width scrollport, next to the outline. */
+#editor :is(.vditor-ir, .vditor-wysiwyg) > pre.vditor-reset {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding-inline: max(6%, calc(56% - 460px)) !important;
+  overflow: auto;
+}
+#editor .vditor-preview::-webkit-scrollbar {
+  display: block;
+}
 #editor .vditor-content {
   min-height: 0;
 }

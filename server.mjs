@@ -179,7 +179,13 @@ const rawEditor = fs.readFileSync("node_modules" + bundlePath, "utf8");
 const unsafeParser = `Function('"use strict";return ('.concat(e,")"))()`;
 if (rawEditor.split(unsafeParser).length !== 2)
   throw Error("请检查当前 Vditor 版本的图表配置解析器");
+// Use the packaged Graphviz worker directly. Blob workers are blocked by CSP.
+const graphvizWorker =
+  /try\{var n=new Blob\(\["importScripts\('[^{}]*vditorGraphVizScript.*?catch\(e\)\{console\.error\("graphviz error",e\)\}/;
+if (!graphvizWorker.test(rawEditor))
+  throw Error("请检查当前 Vditor 版本的 Graphviz 渲染接口");
 const editorBundle = rawEditor
+  .replace(graphvizWorker, "window.renderGraphviz(e,t);")
   .replace(unsafeParser, "JSON5.parse(e)")
   .replace(
     'e.innerHTML="echarts render error: <br>"',
