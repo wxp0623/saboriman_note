@@ -152,7 +152,7 @@ function list(f, p, strict = false) {
       if (items.has(name)) item.conflict = true;
       items.set(name, item);
     } catch {
-      check(!strict, 409, "无法加密，存在不支持的项目 " + disk);
+      check(!strict, 409, "目录含隐藏、独立加密或不支持的项目：" + disk);
     }
   }
   return [...items.values()];
@@ -320,13 +320,15 @@ function snapshotFile(id) {
   check(/^[a-f0-9]{64}$/.test(id));
   return path.join(internal, "share-" + id + ".age");
 }
-function revokeBeforeEncryption(p) {
+function revokeShares(p, keys = new Set()) {
   const { records, commit } = shareIndex();
   let changed = false;
   for (let i = records.length - 1; i >= 0; i--) {
     const src = records[i].path;
-    if (src === p || src?.startsWith(p + "/")) {
-      records.splice(i, 1);
+    if (src === p || src?.startsWith(p + "/") || keys.has(records[i].key)) {
+      const [record] = records.splice(i, 1);
+      if (record.snapshot && fs.existsSync(snapshotFile(record.id)))
+        fs.unlinkSync(snapshotFile(record.id));
       changed = true;
     }
   }
@@ -467,6 +469,59 @@ export async function operate(op, q, session, token, tag) {
       }
     }
   }
+  if (op === "delete/inspect" || op === "delete") {
+    check(p && typeof p === "string");
+    const entries = [],
+      keys = new Set();
+    // Only remove entries shown in the confirmation, never recursively sweep a mount.
+    function collect(file, logical, folder) {
+      const s = stat(file);
+      check(s.isDirectory() === folder, 409);
+      if (folder)
+        for (const child of list(file, logical, true).sort((a, b) =>
+          a.name < b.name ? -1 : 1,
+        ))
+          collect(path.join(file, child.name), child.path, child.dir);
+      entries.push([file, folder, s.ino, s.size, s.mtimeMs, s.ctimeMs]);
+    }
+    if (!vault) collect(f, p, dir);
+    else {
+      if (dir)
+        for (const k of map.keys()) {
+          if (!key || k.startsWith(key + "/")) keys.add(k);
+        }
+      if (key) keys.add(key);
+    }
+    const digest = hash(JSON.stringify([p, dir, vault, etag, entries]));
+    const count = vault ? keys.size + (key ? 0 : 1) : entries.length;
+    if (op === "delete/inspect") return { digest, count, dir, etag };
+    check(q.digest === digest, 412, "项目已变化，请刷新后重新确认删除");
+    let next;
+    if (vault) {
+      const shares = new Set([hash(p)]);
+      for (const k of keys) shares.add(hash(join(vault, k)));
+      if (key) {
+        for (const k of keys) map.delete(k);
+        const sealed = await seal(await pack(map), pass);
+        match(etag, hash(raw(f)));
+        revokeShares(p, shares);
+        next = write(f, sealed, etag);
+      } else {
+        match(etag, hash(raw(f)));
+        revokeShares(p, shares);
+        fs.unlinkSync(f);
+        session.keys.delete(token);
+      }
+    } else {
+      revokeShares(p);
+      for (const [file, folder] of entries) {
+        if (folder) fs.rmdirSync(file);
+        else fs.unlinkSync(file);
+      }
+    }
+    sync(path.dirname(f));
+    return { etag: next };
+  }
   if (op === "tree") {
     check(dir, 404);
     const items = map
@@ -538,7 +593,7 @@ export async function operate(op, q, session, token, tag) {
       verified = await open(b, q.password, dir);
     check(plain.equals(dir ? await pack(verified) : verified));
     match(info.digest, snapshot(f, p, dir).digest);
-    revokeBeforeEncryption(p);
+    revokeShares(p);
     write(
       journal,
       Buffer.from(

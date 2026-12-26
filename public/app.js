@@ -59,6 +59,8 @@ async function api(op, data, tag) {
 }
 function modal(title, text, fields = "", submit) {
   const dialog = $("dialog");
+  $("#modal").classList.remove("deleting");
+  $("#modal .primary").textContent = "确定";
   $("#modal h2").textContent = title;
   $("#modal p").textContent = text;
   $("#fields").innerHTML = fields;
@@ -197,7 +199,19 @@ function render() {
         b.style.paddingLeft = 10 + (filter ? 0 : depth * 14) + "px";
         b.classList.toggle("selected", item.path === selected);
         b.onclick = run(() => choose(item));
-        nav.append(b);
+        const row = document.createElement("div");
+        row.className = "note-row";
+        row.append(b);
+        if (!item.conflict && (!item.encrypted || unlocked)) {
+          const remove = document.createElement("button");
+          remove.className = "remove";
+          remove.title = "删除 " + item.path;
+          remove.setAttribute("aria-label", remove.title);
+          remove.innerHTML = '<i data-lucide="trash-2"></i>';
+          remove.onclick = run(() => removeItem(item));
+          row.append(remove);
+        }
+        nav.append(row);
       }
       if (expanded) walk(item.path, depth + 1);
     }
@@ -273,6 +287,54 @@ async function choose(item) {
     mount();
   }
   render();
+}
+async function removeItem(item) {
+  await save();
+  const path = item.path,
+    g = grant;
+  const info = await api("delete/inspect", { path });
+  if (g !== grant || !auth) return;
+  if (info.dir !== item.dir || (info.etag && info.etag !== g?.etag))
+    throw Error("项目已变化，请刷新后重试");
+  const scope = info.dir ? "及其内部 " + (info.count - 1) + " 个项目" : "";
+  modal(
+    info.dir ? "删除文件夹" : "删除文件",
+    "永久删除「" +
+      path +
+      "」" +
+      scope +
+      "？相关分享链接也会失效，此操作无法撤销。",
+    "",
+    async () => {
+      if (g !== grant || dirty || pending)
+        throw Error("状态已变化，请重新确认");
+      const result = await api("delete", { path, digest: info.digest });
+      if (!auth) return;
+      const removed = (p) => p === path || p?.startsWith(path + "/");
+      if (removed(doc?.path)) destroy();
+      if (grant?.path === path) {
+        clearPrivate();
+        channel.postMessage(path);
+      } else if (result.etag && grant === g && g) {
+        g.etag = result.etag;
+        if (inside(doc?.path || "")) doc.etag = result.etag;
+      }
+      if (removed(parent)) parent = path.split("/").slice(0, -1).join("/");
+      if (removed(selected)) selected = parent;
+      for (const k of tree.keys()) if (removed(k)) tree.delete(k);
+      const folder = path.split("/").slice(0, -1).join("/");
+      if (tree.has(folder))
+        tree.set(
+          folder,
+          tree.get(folder).filter((i) => i.path !== path),
+        );
+      render();
+      tell("已删除 " + path);
+    },
+  );
+  $("#modal").classList.add("deleting");
+  $("#modal .primary").textContent = "永久删除";
+  $("#cancel").focus();
 }
 function create(dir) {
   const priv = inside(parent);
@@ -652,6 +714,50 @@ themeSelect.onchange = () => {
   } catch {}
 };
 $("#menu").onclick = () => $("main").classList.toggle("closed");
+const splitter = $("#splitter");
+let sideWidth = 266,
+  drag;
+try {
+  sideWidth = Number(localStorage.getItem("sidebarWidth")) || 266;
+} catch {}
+function applyWidth(width = sideWidth) {
+  const max = Math.min(640, Math.floor(innerWidth * 0.55)),
+    value = Math.max(220, Math.min(max, Math.round(width)));
+  $("aside").style.setProperty("--sidebar-width", value + "px");
+  splitter.setAttribute("aria-valuemin", 220);
+  splitter.setAttribute("aria-valuemax", max);
+  splitter.setAttribute("aria-valuenow", value);
+  return value;
+}
+function rememberWidth(width) {
+  sideWidth = applyWidth(width);
+  try {
+    localStorage.setItem("sidebarWidth", sideWidth);
+  } catch {}
+}
+applyWidth();
+window.addEventListener("resize", () => applyWidth());
+splitter.onpointerdown = (e) => {
+  if (e.button !== 0 || drag) return;
+  drag = { id: e.pointerId, offset: $("aside").offsetWidth - e.clientX };
+  splitter.setPointerCapture(e.pointerId);
+  splitter.classList.add("dragging");
+};
+splitter.onpointermove = (e) => {
+  if (drag?.id === e.pointerId) applyWidth(e.clientX + drag.offset);
+};
+splitter.onlostpointercapture = (e) => {
+  if (drag?.id !== e.pointerId) return;
+  drag = null;
+  splitter.classList.remove("dragging");
+  rememberWidth($("aside").offsetWidth);
+};
+splitter.ondblclick = () => rememberWidth(266);
+splitter.onkeydown = (e) => {
+  if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  e.preventDefault();
+  rememberWidth($("aside").offsetWidth + (e.key === "ArrowLeft" ? -12 : 12));
+};
 $("article").addEventListener("pointerdown", (e) => {
   if (mobile() && !e.target.closest("#menu")) $("main").classList.add("closed");
 });

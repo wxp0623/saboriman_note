@@ -30,6 +30,35 @@ test("UTF-8、换行、冲突与路径检查", async () => {
   for (const path of ["../a.md", "/x", "a//x", ".vditor-internal", "a\\b"])
     await assert.rejects(operate("tree", { path }, s));
 });
+test("删除校验目录变化、隐藏文件和分享撤销", async () => {
+  await assert.rejects(operate("delete/inspect", { path: "" }, s));
+  const folder = { path: "删除测试" };
+  fs.mkdirSync(root + "/删除测试/子目录", { recursive: true });
+  const path = "删除测试/子目录/文档.md";
+  fs.writeFileSync(root + "/" + path, "test");
+  const { etag } = await operate("read", { path }, s);
+  const share = await operate(
+    "share/create",
+    { path, previous: null },
+    s,
+    null,
+    etag,
+  );
+  const first = await operate("delete/inspect", folder, s);
+  assert.equal(first.count, 3);
+  fs.writeFileSync(root + "/" + path, "changed");
+  await assert.rejects(
+    operate("delete", { ...folder, digest: first.digest }, s),
+    { status: 412 },
+  );
+  fs.writeFileSync(root + "/删除测试/.hidden", "keep");
+  await assert.rejects(operate("delete/inspect", folder, s), { status: 409 });
+  fs.unlinkSync(root + "/删除测试/.hidden");
+  const info = await operate("delete/inspect", folder, s);
+  await operate("delete", { ...folder, ...info }, s);
+  assert(!fs.existsSync(root + "/删除测试"));
+  await assert.rejects(readShare(share.id), { status: 404 });
+});
 test("转换、错密、子目录和加密保存", async () => {
   const path = "财务";
   await operate("folders", { parent: "", name: path }, s);
@@ -98,6 +127,20 @@ test("转换、错密、子目录和加密保存", async () => {
     token,
   );
   await assert.rejects(readShare(share.id, pw), { status: 404 });
+  await assert.rejects(operate("delete/inspect", { path }, s), { status: 423 });
+  const sub = { path: path + "/空" };
+  const inspected = await operate("delete/inspect", sub, s, token);
+  assert.equal(inspected.count, 2);
+  await operate("delete", { ...sub, ...inspected }, s, token);
+  assert.equal(
+    (await operate("read", { path: path + "/一月.md" }, s, token)).content,
+    "",
+  );
+  const whole = await operate("delete/inspect", { path }, s, token);
+  assert.equal(whole.count, 2);
+  await operate("delete", { path, ...whole }, s, token);
+  assert(!fs.existsSync(root + "/" + path + ".tar.age"));
+  assert(!s.keys.has(token));
 });
 test("普通分享同步更新，加密后原链接失效", async () => {
   const path = "公开.md";
@@ -176,6 +219,44 @@ test(
       await page.selectOption("#theme", "ocean");
       await page.reload();
       await page.waitForSelector("aside");
+      const divider = await page.locator("#splitter").boundingBox();
+      const x = divider.x + 3;
+      await page.mouse.move(x, 220);
+      await page.mouse.down();
+      await page.mouse.move(x + 80, 220, { steps: 5 });
+      await page.mouse.up();
+      await page.reload();
+      await page.waitForSelector("aside");
+      assert.equal((await page.locator("aside").boundingBox()).width, 346);
+      assert.equal(
+        await page.evaluate(
+          () =>
+            document.querySelector("article").getBoundingClientRect().left -
+            document.querySelector("nav").getBoundingClientRect().right,
+        ),
+        1,
+      );
+      await page.dblclick("#splitter");
+      assert.equal((await page.locator("aside").boundingBox()).width, 266);
+      fs.mkdirSync(root + "/临时目录");
+      fs.writeFileSync(root + "/临时目录/删除.md", "test");
+      await page.click("#refresh");
+      await page.click('[title="临时目录"]');
+      await page.click('[title="临时目录/删除.md"]');
+      await page.waitForSelector(".vditor-ir [contenteditable=true]");
+      for (const path of ["临时目录/删除.md", "临时目录"]) {
+        const row = page.locator('nav [title="' + path + '"]');
+        await row.hover();
+        await page.click('[title="删除 ' + path + '"]');
+        await page.click("#cancel");
+        assert(fs.existsSync(root + "/" + path));
+        await row.hover();
+        await page.click('[title="删除 ' + path + '"]');
+        await page.click("#modal .primary");
+        await row.waitFor({ state: "detached" });
+        assert(!fs.existsSync(root + "/" + path));
+      }
+      assert(await page.isVisible("#blank"));
       const imageURL =
         "https://pichost.saboriman-note.com/2026/12/eeclPWmaSQsa.webp";
       if (!process.env.LIVE_IMAGE) {
