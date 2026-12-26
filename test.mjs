@@ -254,6 +254,7 @@ test(
       await page.click('[data-panel="editor-panel"]');
       await page.selectOption("#pref-delay", "3000");
       await page.uncheck("#pref-outline");
+      await page.uncheck("#pref-extension");
       const savedSettings = page.waitForResponse((r) =>
         r.url().endsWith("/settings/save"),
       );
@@ -274,6 +275,17 @@ test(
       assert.equal(await page.isChecked("#host-enabled"), false);
       assert.equal(await page.inputValue("#host-tags"), "note, 笔记");
       assert.equal(await page.inputValue("#host-quality"), "82");
+      assert.equal(
+        await page.innerText('nav [title="中文 A.md"] span'),
+        "中文 A",
+      );
+      await page.selectOption("#provider", "oss");
+      assert(await page.isVisible("#bucket"));
+      await page.selectOption("#provider", "cloudinary");
+      assert(await page.isVisible("#cloud"));
+      await page.selectOption("#provider", "imgbb");
+      assert.equal(await page.innerText("#credential-name"), "API Key");
+      await page.selectOption("#provider", "pichost");
       await page.check("#host-enabled");
       await page.check("#host-file");
       await page.click('[data-panel="editor-panel"]');
@@ -1165,4 +1177,51 @@ test("PicHost 转码、凭据和返回域名校验", async () => {
     secret,
   );
   await assert.rejects(restarted.sendImage(file), { status: 403 });
+  for (const provider of ["oss", "cloudinary", "imgbb", "pichost"]) {
+    const opts = {
+      ...next,
+      provider,
+      version: restarted.settings().version,
+      account: "123456",
+      cloud: "demo",
+      bucket: "note-test",
+      region: "cn-hangzhou",
+      token: provider === "pichost" ? "" : "secret-" + provider,
+    };
+    const info = await restarted.updateSettings(opts, secret);
+    assert(!JSON.stringify(info).includes("secret-"));
+    let checked = false;
+    const image = await restarted.sendImage(
+      file,
+      async (u, { body, headers }) => {
+        checked = true;
+        if (provider === "oss") {
+          assert.equal(u.hostname, "note-test.oss-cn-hangzhou.aliyuncs.com");
+          assert.match(body.get("x-oss-signature"), /^[a-f0-9]{64}$/);
+          assert.equal([...body.keys()].at(-1), "file");
+          return new Response(null, { status: 204 });
+        }
+        if (provider === "imgbb") {
+          assert.equal(body.get("key"), "secret-imgbb");
+          assert.equal(body.get("image").type, "image/webp");
+          return Response.json({ data: { url: "https://i.ibb.co/demo.webp" } });
+        }
+        if (provider === "cloudinary") {
+          assert.equal(body.get("tags"), "note,笔记");
+          assert.equal(
+            headers.Authorization,
+            "Basic " +
+              Buffer.from("123456:secret-cloudinary").toString("base64"),
+          );
+          return Response.json({
+            secure_url: "https://res.cloudinary.com/demo/test.webp",
+          });
+        }
+        assert.equal(headers["auth-token"], "changed-token");
+        return Response.json({ items: [{ url }] });
+      },
+    );
+    assert(checked);
+    assert(restarted.hosts.includes(new URL(image.url).host));
+  }
 });

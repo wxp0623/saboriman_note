@@ -1,3 +1,9 @@
+import {
+  providers,
+  profileFor,
+  prepareProvider,
+  imageHost,
+} from "./providers.mjs";
 import fs from "node:fs";
 import sharp from "sharp";
 import { check, uploadSettings } from "./storage.mjs";
@@ -9,7 +15,11 @@ const hosts = (env.PICHOST_IMAGE_HOSTS || "")
   .map((x) => x.trim())
   .filter(Boolean);
 check(hosts.every((h) => /^[a-z0-9.-]+$/.test(h)));
+const picHosts = [...hosts];
 let config = {
+  provider: "pichost",
+  profiles: {},
+  history: [],
   enabled: true,
   privateUpload: env.ALLOW_PRIVATE_UPLOAD === "true",
   tags: ["note"],
@@ -23,7 +33,10 @@ export async function initSettings(secret) {
   try {
     const stored = await uploadSettings(secret);
     if (stored) {
-      config = stored;
+      config = { ...config, ...stored };
+      for (const host of config.history) allowHost(host);
+      for (const [name, p] of Object.entries(config.profiles))
+        if (p.secret) allowHost(imageHost(name, p));
       if (stored.endpoint !== endpoint) {
         config = { ...config, enabled: false, token: "" };
         unreadable = true;
@@ -34,8 +47,13 @@ export async function initSettings(secret) {
     unreadable = true;
   }
 }
+function allowHost(host) {
+  if (/^[a-z0-9.-]+$/.test(host) && !hosts.includes(host)) hosts.push(host);
+}
 function readToken() {
-  if (!endpoint || !hosts.length) return "";
+  if (config.provider !== "pichost")
+    return config.profiles[config.provider]?.secret || "";
+  if (!endpoint || !picHosts.length) return "";
   if (config.token) return config.token;
   try {
     return fs.readFileSync(env.PICHOST_TOKEN_FILE, "utf8").trim();
@@ -44,14 +62,31 @@ function readToken() {
   }
 }
 export function settings() {
-  const { token, ...visible } = config;
+  const { token, profiles, ...visible } = config;
+  const masked = Object.fromEntries(
+    Object.entries(profiles).map(([k, { secret, ...fields }]) => [
+      k,
+      { ...fields, saved: !!secret },
+    ]),
+  );
   const available = Boolean(readToken());
   return {
     ...visible,
+    profiles: masked,
+    imageOrigin:
+      config.provider !== "pichost" && profiles[config.provider]?.secret
+        ? "https://" + imageHost(config.provider, profiles[config.provider])
+        : "",
     endpoint,
     unreadable,
     upload: config.enabled && available,
-    source: token ? "site" : available ? "file" : "none",
+    source: token
+      ? "site"
+      : endpoint &&
+          env.PICHOST_TOKEN_FILE &&
+          fs.existsSync(env.PICHOST_TOKEN_FILE)
+        ? "file"
+        : "none",
   };
 }
 export async function updateSettings(q, secret) {
@@ -87,8 +122,33 @@ export async function updateSettings(q, secret) {
     400,
     "请填写纯 API 令牌，不带空格或前缀",
   );
-  const token = q.useFile ? "" : q.token || config.token;
+  const provider = q.provider ?? "pichost";
+  check(providers.includes(provider));
+  const profiles = { ...config.profiles };
+  if (provider !== "pichost") {
+    profiles[provider] = profileFor(provider, q, profiles[provider]);
+    check(
+      !enabled || profiles[provider].secret,
+      400,
+      "请填写所选图床的密钥，清除密钥前请关闭上传",
+    );
+  }
+  const token =
+    provider !== "pichost"
+      ? config.token
+      : q.useFile
+        ? ""
+        : q.token || config.token;
+  const history = [...config.history];
+  if (provider !== "pichost" && profiles[provider].secret) {
+    const host = imageHost(provider, profiles[provider]);
+    if (!history.includes(host)) history.push(host);
+    check(history.length <= 32, 400, "已达到历史图床域名数量上限");
+  }
   const next = {
+    provider,
+    profiles,
+    history,
     enabled,
     privateUpload,
     quality,
@@ -99,6 +159,8 @@ export async function updateSettings(q, secret) {
   };
   await uploadSettings(secret, next);
   config = next;
+  if (provider !== "pichost" && profiles[provider].secret)
+    allowHost(imageHost(provider, profiles[provider]));
   unreadable = false;
   return settings();
 }
@@ -137,9 +199,26 @@ async function sendImage(file, request = fetch) {
     check(false, 415, "请使用静态 PNG、JPEG 或 WebP");
   }
   const form = new FormData();
-  form.set("tagNames", JSON.stringify(current.tags));
+  const { provider, profiles } = current;
+  const target =
+    provider === "pichost"
+      ? {
+          url: endpoint,
+          field: env.PICHOST_FILE_FIELD || "file",
+          pointer: env.PICHOST_URL_POINTER || "/url",
+          headers: {
+            [env.PICHOST_AUTH_HEADER || "Authorization"]: (
+              (env.PICHOST_AUTH_SCHEME ?? "Bearer") +
+              " " +
+              apiKey
+            ).trim(),
+          },
+        }
+      : prepareProvider(provider, profiles[provider], form, current.tags);
+  if (provider === "pichost")
+    form.set("tagNames", JSON.stringify(current.tags));
   form.set(
-    env.PICHOST_FILE_FIELD || "file",
+    target.field,
     new Blob([bytes], { type: "image/webp" }),
     (file.name
       .replace(/\.[^.]*$/, "")
@@ -147,28 +226,33 @@ async function sendImage(file, request = fetch) {
       .slice(0, 100) || "note") + ".webp",
   );
   try {
-    const url = new URL(env.PICHOST_UPLOAD_URL);
+    const url = new URL(target.url);
     check(url.protocol === "https:");
     const response = await request(url, {
       method: "POST",
       redirect: "error",
       body: form,
-      headers: {
-        [env.PICHOST_AUTH_HEADER || "Authorization"]: (
-          (env.PICHOST_AUTH_SCHEME ?? "Bearer") +
-          " " +
-          apiKey
-        ).trim(),
-      },
+      headers: target.headers,
       signal: AbortSignal.timeout(20000),
     });
     if ([401, 403].includes(response.status))
       check(
         false,
         502,
-        "PicHost 拒绝授权（" + response.status + "），请在设置中检查 API 令牌",
+        provider +
+          " 拒绝授权（" +
+          response.status +
+          "），请在设置中检查 API 令牌",
       );
-    check(response.ok);
+    check(
+      response.ok,
+      502,
+      provider + " 上传失败（" + response.status + "），请检查图床配置",
+    );
+    if (target.direct) {
+      await response.body?.cancel();
+      return { url: target.direct };
+    }
     let buf = Buffer.alloc(0);
     for await (const c of response.body) {
       buf = Buffer.concat([buf, c]);
@@ -177,7 +261,7 @@ async function sendImage(file, request = fetch) {
     const obj = JSON.parse(buf);
     check(obj.success !== false);
     const result = new URL(
-      (env.PICHOST_URL_POINTER || "/url")
+      target.pointer
         .split("/")
         .slice(1)
         .reduce(
@@ -187,7 +271,9 @@ async function sendImage(file, request = fetch) {
     );
     check(
       result.protocol === "https:" &&
-        hosts.includes(result.host) &&
+        (target.host
+          ? target.host === result.host
+          : picHosts.includes(result.host)) &&
         !result.username &&
         !result.password,
     );

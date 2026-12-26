@@ -183,6 +183,9 @@ function reset() {
   hide("#login", false);
   $("#password").value = "";
 }
+function displayFile(path) {
+  return showExtension ? path : path.replace(/\.(md|markdown)$/i, "");
+}
 function render() {
   const nav = $("nav"),
     filter = $("#filter").value.toLowerCase();
@@ -205,7 +208,9 @@ function render() {
               ? "folder-open"
               : "folder"
             : "file-text";
-        span.textContent = item.name + (item.conflict ? " (冲突)" : "");
+        span.textContent =
+          (item.dir ? item.name : displayFile(item.name)) +
+          (item.conflict ? " (冲突)" : "");
         b.disabled = !!item.conflict;
         b.title = item.path;
         b.append(icon, span);
@@ -233,7 +238,9 @@ function render() {
   }
   walk("", 0);
   icons();
-  $("#crumb").textContent = doc?.path || selected || "全部笔记";
+  $("#crumb").textContent = doc
+    ? displayFile(doc.path)
+    : selected || "全部笔记";
   hide("#lock", !grant);
   hide("#protect", !selected || !!inside(selected));
   $("#protect").title = "加密 " + selected;
@@ -291,7 +298,7 @@ async function choose(item) {
     parent = selected = p;
   } else {
     const request = (opening = { path: p });
-    $("#opening strong").textContent = item.name;
+    $("#opening strong").textContent = displayFile(item.name);
     $("#editor").inert = true;
     $("#editor").setAttribute("aria-busy", "true");
     hide("#opening", false);
@@ -1037,9 +1044,11 @@ $("#share").onclick = run(async () => {
   shareDialog.showModal();
 });
 
-let saveDelay = 1500,
+let showExtension = true,
+  saveDelay = 1500,
   defaultOutline = true;
 try {
+  showExtension = localStorage.getItem("saboriman.extension") !== "false";
   const delay = Number(localStorage.getItem("saboriman.delay"));
   if ([500, 1500, 3000, 5000].includes(delay)) saveDelay = delay;
   defaultOutline = localStorage.getItem("saboriman.outline") !== "false";
@@ -1060,15 +1069,66 @@ let original, initialHost;
 $("#pref-theme").replaceChildren(
   ...[...themeSelect.options].map((option) => option.cloneNode(true)),
 );
-function editorFields(theme, outline, delay, width) {
+function editorFields(theme, outline, delay, width, extension = true) {
+  $("#pref-extension").checked = extension;
   $("#pref-theme").value = theme;
   $("#pref-outline").checked = outline;
   $("#pref-delay").value = delay;
   $("#pref-width").value = width;
 }
+function providerFields() {
+  const provider = $("#provider").value;
+  const pic = provider === "pichost",
+    oss = provider === "oss",
+    cld = provider === "cloudinary";
+  const profile = original.profiles[provider] || {};
+  for (const name of ["bucket", "region", "cloud", "account"]) {
+    $("#" + name).value = profile[name] || "";
+    hide(
+      "#" + name + "-row",
+      name === "cloud" ? !cld : name === "account" ? !cld && !oss : !oss,
+    );
+  }
+  $("#account-name").textContent = oss ? "AccessKey ID" : "API Key";
+  $("#credential-name").textContent = {
+    pichost: "API 令牌",
+    oss: "AccessKey Secret",
+    imgbb: "API Key",
+    cloudinary: "API Secret",
+  }[provider];
+  $("#host-address").textContent = {
+    pichost: original.endpoint || "服务器尚未配置 PicHost 地址",
+    oss: "上传至 note/ 目录。请使用可公开读取图片的 Bucket，并仅授权写入该目录。",
+    imgbb: "图片将上传到 ImgBB，使用 API Key 授权。",
+    cloudinary: "使用 Cloudinary 标准上传接口。",
+  }[provider];
+  $("#host-source").textContent = pic
+    ? { site: "已在网站保存", file: "来自服务器文件", none: "未配置" }[
+        original.source
+      ]
+    : profile.saved
+      ? "已在网站保存"
+      : "未配置";
+  $("#host-token").value = "";
+  $("#host-token").disabled = false;
+  $("#host-file").checked = false;
+  $("#clear-caption").textContent = pic
+    ? "清除网站令牌，改用服务器文件"
+    : "清除此服务的配置和密钥（需关闭上传）";
+  hide("#file-option", pic ? original.source !== "site" : !profile.saved);
+  hide("#host-tags", !pic && !cld);
+  hide('label[for="host-tags"]', !pic && !cld);
+}
+$("#provider").onchange = providerFields;
 function hostFields() {
   return {
     version: original.version,
+    provider: $("#provider").value,
+    bucket: $("#bucket").value.trim(),
+    region: $("#region").value.trim().replace(/^oss-/, ""),
+    account: $("#account").value.trim(),
+    cloud: $("#cloud").value.trim(),
+    clearKey: $("#provider").value !== "pichost" && $("#host-file").checked,
     enabled: $("#host-enabled").checked,
     privateUpload: $("#host-private").checked,
     quality: Number($("#host-quality").value),
@@ -1102,19 +1162,18 @@ $("#settings").onclick = run(async () => {
   settingsForm.reset();
   $("#host-enabled").checked = info.enabled;
   $("#host-private").checked = info.privateUpload;
-  $("#host-address").textContent =
-    info.endpoint || "服务器尚未配置 PicHost 地址";
-  $("#host-source").textContent = {
-    site: "已在网站保存",
-    file: "来自服务器文件",
-    none: "未配置",
-  }[info.source];
-  $("#host-token").disabled = false;
-  hide("#file-option", info.source !== "site");
+  $("#provider").value = info.provider;
+  providerFields();
   $("#host-quality").value = info.quality;
   $("#host-tags").value = info.tags.join(", ");
   initialHost = JSON.stringify(hostFields());
-  editorFields(themeSelect.value, defaultOutline, saveDelay, sideWidth);
+  editorFields(
+    themeSelect.value,
+    defaultOutline,
+    saveDelay,
+    sideWidth,
+    showExtension,
+  );
   message.textContent = info.unreadable
     ? "旧配置无法读取，请重新设置图床令牌。"
     : "";
@@ -1146,7 +1205,7 @@ $("#host-test").onclick = async () => {
   }
   if (
     !confirm(
-      "将向 PicHost 上传一张 16 × 16 的测试图，图片会保留在图床中。继续？",
+      "将向当前图床上传一张 16 × 16 的测试图，图片会保留在图床中。继续？",
     )
   )
     return;
@@ -1169,11 +1228,14 @@ settingsForm.addEventListener(
 settingsForm.onsubmit = async (e) => {
   e.preventDefault();
   const next = hostFields();
+  let refreshImages = false;
   busySettings(true);
   try {
     if (JSON.stringify(next) !== initialHost) {
       message.textContent = "正在保存图床设置…";
       const info = await api("settings/save", next);
+      refreshImages =
+        info.imageOrigin && !imageHosts.includes(info.imageOrigin);
       applyUpload(info);
       channel.postMessage({ uploadChanged: true });
     }
@@ -1185,6 +1247,8 @@ settingsForm.onsubmit = async (e) => {
       defaultOutline = $("#pref-outline").checked;
       if (ready) setOutline(defaultOutline);
     }
+    showExtension = $("#pref-extension").checked;
+    render();
     saveDelay = Number($("#pref-delay").value);
     const width = Number($("#pref-width").value);
     if (width !== sideWidth) {
@@ -1193,11 +1257,14 @@ settingsForm.onsubmit = async (e) => {
     }
     try {
       localStorage.setItem("sidebarWidth", sideWidth);
+      localStorage.setItem("saboriman.extension", showExtension);
       localStorage.setItem("saboriman.outline", defaultOutline);
       localStorage.setItem("saboriman.delay", saveDelay);
     } catch {}
     preferences.close();
-    tell("设置已保存");
+    tell(
+      refreshImages ? "图床已保存，请刷新页面以显示新域名的图片" : "设置已保存",
+    );
   } catch (err) {
     message.textContent = err.message;
   } finally {

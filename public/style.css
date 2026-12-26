@@ -994,6 +994,12 @@ aside footer button {
   color: var(--ink);
   font: inherit;
 }
+#preferences #provider {
+  width: 152px;
+}
+#preferences label .field {
+  width: 55%;
+}
 #preferences section button {
   background: var(--pale);
   color: var(--accent);

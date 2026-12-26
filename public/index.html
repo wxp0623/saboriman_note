@@ -226,11 +226,32 @@
           </button>
         </div>
         <section id="host-panel">
+          <label>启用图片上传<input type="checkbox" id="host-enabled" /></label>
           <label
-            >启用 PicHost 上传<input type="checkbox" id="host-enabled"
-          /></label>
+            >上传服务<select id="provider">
+              <option value="pichost">PicHost</option>
+              <option value="oss">阿里云 OSS</option>
+              <option value="imgbb">ImgBB</option>
+              <option value="cloudinary">Cloudinary</option>
+            </select></label
+          >
           <p id="host-address"></p>
-          <label for="host-token">API 令牌<span id="host-source"></span></label>
+          <label id="bucket-row"
+            >Bucket<input class="field" id="bucket" placeholder="my-notes"
+          /></label>
+          <label id="region-row"
+            >地域<input class="field" id="region" placeholder="cn-hangzhou"
+          /></label>
+          <label id="cloud-row"
+            >Cloud Name<input class="field" id="cloud"
+          /></label>
+          <label id="account-row"
+            ><span id="account-name"></span><input class="field" id="account"
+          /></label>
+          <label for="host-token"
+            ><span id="credential-name">API 令牌</span
+            ><span id="host-source"></span
+          ></label>
           <input
             class="field"
             type="password"
@@ -240,10 +261,9 @@
             placeholder="留空保留现有令牌"
           />
           <label id="file-option"
-            ><input
-              type="checkbox"
-              id="host-file"
-            />清除网站令牌，改用服务器文件</label
+            ><input type="checkbox" id="host-file" /><span id="clear-caption"
+              >清除网站令牌，改用服务器文件</span
+            ></label
           >
           <label for="host-tags">上传标签</label>
           <input
@@ -270,6 +290,9 @@
           </button>
         </section>
         <section id="editor-panel" hidden>
+          <label
+            >显示文件扩展名<input type="checkbox" id="pref-extension"
+          /></label>
           <label>界面与 Markdown 主题<select id="pref-theme"></select></label>
           <label
             >打开文档时显示大纲<input type="checkbox" id="pref-outline"
