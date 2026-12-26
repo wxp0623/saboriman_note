@@ -82,7 +82,10 @@ test("转换、错密、子目录和加密保存", async () => {
   );
   assert.equal(share.snapshot, true);
   assert.deepEqual(await readShare(share.id), { requiresPassword: true });
-  assert.deepEqual(await readShare(share.id, pw), {name:"二月.md",content:"secret note"});
+  assert.deepEqual(await readShare(share.id, pw), {
+    name: "二月.md",
+    content: "secret note",
+  });
   for (const name of fs.readdirSync(root + "/.vditor-internal")) {
     const data = fs.readFileSync(root + "/.vditor-internal/" + name);
     for (const word of [pw, "secret note", "二月"])
@@ -278,7 +281,7 @@ test(
       fs.writeFileSync(
         root + "/图表.md",
         [
-          "图表测试",
+          "# 图表测试",
           "",
           "```graphviz",
           "digraph finite_state_machine {",
@@ -312,6 +315,8 @@ test(
           "```echarts",
           "{xAxis:{type:'category',data:['A','B']},yAxis:{},series:[{type:'bar',data:[1,2]}]}",
           "```",
+          "",
+          "## 流程图示例",
           "",
           "```flowchart",
           "st=>start: 开始",
@@ -486,6 +491,41 @@ test(
       await chartGuest.waitForSelector("#document .language-graphviz svg");
       await chartGuest.waitForSelector("#document .language-js .hljs-keyword");
       await chartGuest.waitForSelector("#document .language-echarts canvas");
+      const sharedUrl = chartGuest.url();
+      await chartGuest.waitForSelector("#contents");
+      assert.equal(await chartGuest.locator("#sections button").count(), 2);
+      assert.equal(await chartGuest.isVisible("#back-top"), false);
+      await chartGuest.click("#sections button:last-child");
+      await chartGuest.waitForSelector("#back-top");
+      await chartGuest.waitForSelector(
+        "#sections button:last-child[aria-current]",
+      );
+      assert.equal(chartGuest.url(), sharedUrl);
+      await chartGuest.click("#back-top");
+      await chartGuest.waitForFunction(() => scrollY === 0);
+      await chartGuest.selectOption("#theme", "ocean");
+      await chartGuest.waitForFunction(
+        () =>
+          document.body.classList.contains("dark") &&
+          document
+            .querySelector("#vditorHljsStyle")
+            .href.endsWith("github-dark.min.css"),
+      );
+      await chartGuest.reload();
+      await chartGuest.waitForSelector("#contents");
+      assert.equal(await chartGuest.inputValue("#theme"), "ocean");
+      await chartGuest.setViewportSize({ width: 390, height: 720 });
+      await chartGuest.waitForSelector("#contents", { state: "hidden" });
+      await chartGuest.click("#toggle-outline");
+      await chartGuest.click("#sections button:last-child");
+      assert.equal(await chartGuest.isVisible("#contents"), false);
+      await chartGuest.waitForSelector("#back-top");
+      assert.equal(chartGuest.url(), sharedUrl);
+      assert.ok(
+        await chartGuest.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
       await chartGuest.close();
       await page.click("#share-close");
       await page.click("aside .new");
@@ -508,7 +548,8 @@ test(
       guest.on("pageerror", (err) => console.log("guest", err.message));
       await guest.goto(openLink);
       await guest.getByText("hello markdown").waitFor();
-      assert.equal(await guest.innerText("#reader header"), "测试");
+      assert.equal(await guest.innerText("#filename"), "测试");
+      assert.equal(await guest.isVisible("#toggle-outline"), false);
       assert.equal(await guest.title(), "测试");
       assert.equal(await guest.locator("#filename").count(), 1);
       assert.equal(

@@ -37,10 +37,50 @@
       </form>
     </section>
     <section id="reader" hidden>
-      <header><h1 id="filename"></h1></header>
-      <div id="editor">
-        <div id="document"></div>
+      <header>
+        <h1 id="filename"></h1>
+        <button
+          id="toggle-outline"
+          aria-controls="contents"
+          aria-expanded="false"
+          hidden
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 5h16M4 10v9h4M4 13h4M12 13h8M12 19h8" />
+          </svg>
+          大纲
+        </button>
+        <label class="appearance" title="切换阅读主题">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" />
+          </svg>
+          <select id="theme" aria-label="阅读主题">
+            <option value="pine">松林白</option>
+            <option value="paper">暖纸</option>
+            <option value="sky">晴空蓝</option>
+            <option value="lilac">浅藤紫</option>
+            <option value="graphite" data-dark>石墨黑</option>
+            <option value="ocean" data-dark>深海蓝</option>
+            <option value="moss" data-dark>夜森林</option>
+            <option value="plum" data-dark>暮光紫</option>
+          </select>
+        </label>
+      </header>
+      <div class="reading-layout">
+        <div id="editor">
+          <div id="document"></div>
+        </div>
+        <div id="contents" role="navigation" aria-label="文档大纲" hidden>
+          <b>文档大纲</b>
+          <div id="sections"></div>
+        </div>
       </div>
+      <button id="back-top" title="回到顶部" aria-label="回到顶部" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 5h14M12 20V9m-6 6 6-6 6 6" />
+        </svg>
+      </button>
     </section>
     <div id="toast" hidden></div>
   </body>
