@@ -508,9 +508,13 @@ test(
       assert(!html.includes("<script"));
       const standalone = await browser.newPage();
       await standalone.setContent(html);
-      assert.match(await standalone.innerText(".file-title"),/图表/);
-      assert.ok(await standalone.locator("img").count()>=4);
-      assert.ok(await standalone.locator("img").evaluateAll(images=>images.every(img=>img.naturalWidth>0)));
+      assert.match(await standalone.innerText(".file-title"), /图表/);
+      assert.ok((await standalone.locator("img").count()) >= 4);
+      assert.ok(
+        await standalone
+          .locator("img")
+          .evaluateAll((images) => images.every((img) => img.naturalWidth > 0)),
+      );
       await standalone.close();
       await chartGuest.waitForSelector("#contents");
       assert.equal(await chartGuest.locator("#sections button").count(), 2);
@@ -554,8 +558,39 @@ test(
       await page.waitForSelector(".vditor-ir [contenteditable=true]");
       await page.click(".vditor-ir [contenteditable=true]");
       await page.keyboard.insertText("hello markdown");
-      const draft = await downloadNote(page, "md", "测试.md");
+      async function nativeDownload(type, name) {
+        await page.click('[data-type="export"]');
+        const result = page.waitForEvent("download");
+        await page.click('.vditor-hint [data-type="' + type + '"]');
+        const download = await result;
+        assert.equal(download.suggestedFilename(), name);
+        return fs.readFileSync(await download.path(), "utf8");
+      }
+      assert.equal(await page.locator("#export-dialog").count(), 0);
+      const draft = await nativeDownload("markdown", "测试.md");
       assert.equal(draft.trim(), "hello markdown");
+      const nativeHTML = await nativeDownload("html", "测试.html");
+      assert.match(nativeHTML, /hello markdown/);
+      assert.ok(nativeHTML.includes(url + "/vditor/dist/method.min.js"));
+      await page.click('[data-type="export"]');
+      await page.click('.vditor-hint [data-type="pdf"]');
+      await page.waitForFunction(() =>
+        document
+          .querySelector("#vditorExportIframe")
+          .contentDocument.querySelector("#preview"),
+      );
+      await page.evaluate(() => {
+        const frame = document.querySelector(
+          "#vditorExportIframe",
+        ).contentWindow;
+        frame.print = () => {
+          window.printedNote =
+            frame.document.querySelector("#preview").textContent;
+        };
+      });
+      await page.waitForFunction(() =>
+        window.printedNote?.includes("hello markdown"),
+      );
       await page.waitForTimeout(2400);
       assert.match(
         fs.readFileSync(root + "/测试.md", "utf8"),

@@ -124,7 +124,7 @@ new MutationObserver(syncCharts).observe($("#editor"), {
   attributeFilter: ["data-processed"],
 });
 function destroy() {
-  documentExport.cancel();
+  delete $("#editor").dataset.exportName;
   $("#share-dialog").close();
   previewVisibility.disconnect();
   clearTimeout(timer);
@@ -209,7 +209,6 @@ function render() {
   hide("#protect", !selected || !!inside(selected));
   $("#protect").title = "加密 " + selected;
   hide("#share", !doc);
-  hide("#export", !doc);
   $("#save").disabled = !doc;
   $("#outline").disabled = !doc;
 }
@@ -377,7 +376,6 @@ async function save() {
     .then((r) => {
       if (current !== doc) return;
       doc.etag = r.etag;
-      doc.content = content;
       if (inside(doc.path)) grant.etag = r.etag;
       if (doc.newline === "混合") doc.newline = "LF";
       dirty = version !== rev;
@@ -555,9 +553,14 @@ function mount() {
   const instance = epoch,
     dark = document.body.classList.contains("dark");
   const enabled = auth.upload && (!inside(doc.path) || auth.privateUpload);
+  $("#editor").dataset.exportName = doc.path
+    .split("/")
+    .pop()
+    .replace(/\.(md|markdown)$/i, "");
+  const cdn = location.origin + "/vditor";
   editor = new Vditor("editor", {
     height: "100%",
-    cdn: "/vditor",
+    cdn,
     lang: "zh_CN",
     mode: "ir",
     theme: dark ? "dark" : "classic",
@@ -584,6 +587,7 @@ function mount() {
       "redo",
       "edit-mode",
       "preview",
+      "export",
       "fullscreen",
     ],
     upload: { handler: upload, accept: "image/png,image/jpeg,image/webp" },
@@ -598,7 +602,7 @@ function mount() {
       },
       theme: {
         current: dark ? "dark" : "light",
-        path: "/vditor/dist/css/content-theme",
+        path: cdn + "/dist/css/content-theme",
       },
       transform: cleanMarkdown,
     },
@@ -750,16 +754,21 @@ icons();
 api("session").then(start).catch(reset);
 
 const shareDialog = $("#share-dialog");
-$("#export").onclick = () => {
-  if (!ready || !doc) return;
-  documentExport.open({
-    name: doc.path.split("/").pop(),
-    content: dirty ? editor.getValue() : doc.content,
-    sensitive: !!inside(doc.path),
-    newline: doc.newline,
-    bom: doc.bom,
-  });
-};
+$("#editor").addEventListener(
+  "click",
+  (event) => {
+    if (
+      doc &&
+      inside(doc.path) &&
+      event.target.closest('[data-type="export"]') &&
+      !confirm("导出的文件不受密码保护，继续导出？")
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  },
+  true,
+);
 $("#share-close").onclick = () => shareDialog.close();
 shareDialog.onclose = () => {
   $("#share-password").value = "";

@@ -221,7 +221,33 @@ const graphvizWorker =
   /try\{var n=new Blob\(\["importScripts\('[^{}]*vditorGraphVizScript.*?catch\(e\)\{console\.error\("graphviz error",e\)\}/;
 if (!graphvizWorker.test(rawEditor))
   throw Error("请检查当前 Vditor 版本的 Graphviz 渲染接口");
-const editorBundle = rawEditor
+// Keep Vditor's own toolbar, converters, downloader and print iframe. The
+// pinned 4.0.1 build needs a document name and a nonce for its print listener.
+function adaptExport(source) {
+  const edits = [
+    ['t.substr(0,10)+".md"', 'e.element.dataset.exportName+".md"'],
+    ['t.substr(0,10)+".html"', 'e.element.dataset.exportName+".html"'],
+    [
+      '<script>\\nwindow.addEventListener("message"',
+      '<script nonce="\'+document.querySelector("script[src=\\\"/app.js\\\"]").nonce+\'">\\nwindow.addEventListener("message"',
+    ],
+    [
+      "if(!e.data) {\\n    return;",
+      'if(e.source!==parent || e.origin!==parent.location.origin || typeof e.data!=="string") {\\n    return;',
+    ],
+    [
+      't.contentWindow.postMessage(a(e),"*")',
+      "t.contentWindow.postMessage(a(e),location.origin)",
+    ],
+  ];
+  for (const [before, after] of edits) {
+    if (source.split(before).length !== 2)
+      throw Error("请检查 Vditor 原生导出版本");
+    source = source.replace(before, after);
+  }
+  return source;
+}
+const editorBundle = adaptExport(rawEditor)
   .replace(graphvizWorker, "window.renderGraphviz(e,t);")
   .replace(unsafeParser, "JSON5.parse(e)")
   .replace(
@@ -229,12 +255,15 @@ const editorBundle = rawEditor
     'e.textContent="ECharts 配置错误，请使用 JSON 或 JSON5："',
   );
 const server = http.createServer(async (req, res) => {
+  const nonce = randomBytes(18).toString("base64");
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-src https://www.youtube-nocookie.com/embed/; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; img-src 'self' blob: data: " +
+    "default-src 'none'; script-src 'self' 'nonce-" +
+      nonce +
+      "'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-src https://www.youtube-nocookie.com/embed/; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; img-src 'self' blob: data: " +
       hosts.map((h) => "https://" + h).join(" "),
   );
   try {
@@ -310,6 +339,15 @@ const server = http.createServer(async (req, res) => {
         ".woff2": "font/woff2",
       }[path.extname(f)] || "application/octet-stream",
     );
+    if (route === "/")
+      return res.end(
+        fs
+          .readFileSync(f, "utf8")
+          .replace(
+            'defer src="/app.js"',
+            'nonce="' + nonce + '" defer src="/app.js"',
+          ),
+      );
     res.end(fs.readFileSync(f));
   } catch (e) {
     res.statusCode =
