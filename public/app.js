@@ -125,7 +125,17 @@ new MutationObserver(syncCharts).observe($("#editor"), {
   subtree: true,
   attributeFilter: ["data-processed"],
 });
-function destroy() {
+let opening;
+function finishOpening(request) {
+  if (!request || opening !== request) return;
+  opening = null;
+  hide("#opening");
+  $("#opening strong").textContent = "";
+  $("#editor").inert = false;
+  $("#editor").removeAttribute("aria-busy");
+}
+function destroy(keepOpening = false) {
+  if (!keepOpening) finishOpening(opening);
   documentExport.cancel();
   $("#share-dialog").close();
   previewVisibility.disconnect();
@@ -148,6 +158,7 @@ function destroy() {
 }
 function clearPrivate() {
   if (!grant) return;
+  if (opening && inside(opening.path)) finishOpening(opening);
   $("dialog").close();
   if (inside(doc?.path || "")) destroy();
   for (const k of tree.keys()) if (inside(k)) tree.delete(k);
@@ -278,16 +289,27 @@ async function choose(item) {
     } else await load(p);
     parent = selected = p;
   } else {
-    const generation = epoch;
-    const data = await api("read", { path: p });
-    if (epoch !== generation) return;
-    await save();
-    destroy();
-    doc = { path: p, ...data };
-    selected = p;
-    parent = p.split("/").slice(0, -1).join("/");
+    const request = (opening = { path: p });
+    $("#opening strong").textContent = item.name;
+    $("#editor").inert = true;
+    $("#editor").setAttribute("aria-busy", "true");
+    hide("#opening", false);
     if (mobile()) $("main").classList.add("closed");
-    mount();
+    try {
+      const data = await api("read", { path: p });
+      if (opening !== request) return;
+      await save();
+      if (opening !== request) return;
+      destroy(true);
+      doc = { path: p, ...data };
+      selected = p;
+      parent = p.split("/").slice(0, -1).join("/");
+      mount(request);
+    } catch (error) {
+      if (opening !== request) return;
+      finishOpening(request);
+      throw error;
+    }
   }
   render();
 }
@@ -652,7 +674,7 @@ for (const type of ["paste", "dragover", "drop"]) {
     true,
   );
 }
-function mount() {
+function mount(request) {
   hide("#blank");
   hide("#editor", false);
   setOutline(true);
@@ -713,9 +735,10 @@ function mount() {
     after() {
       if (instance !== epoch) return;
       ready = true;
+      finishOpening(request);
       stats();
       status("已保存");
-      editor.focus();
+      if (!opening) editor.focus();
     },
   });
 }

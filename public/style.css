@@ -267,6 +267,59 @@ article footer {
 #stats {
   margin-left: auto;
 }
+main > article {
+  position: relative;
+}
+#opening {
+  position: absolute;
+  inset: 64px 0 46px;
+  z-index: 15;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  background: var(--bg);
+  color: var(--sub);
+  cursor: progress;
+  animation: opening-show 0.12s ease-out 0.12s both;
+}
+#opening strong {
+  color: var(--ink);
+  font-weight: 500;
+  max-width: min(60vw, 360px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#opening::before {
+  content: "";
+  width: 30px;
+  height: 30px;
+  border: 3px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  margin-bottom: 6px;
+  animation: opening-spin 0.75s linear infinite;
+}
+@keyframes opening-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes opening-show {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #opening,
+  #opening::before {
+    animation: none;
+  }
+}
 #blank {
   display: grid;
   place-content: center;

@@ -218,8 +218,52 @@ test(
       fs.writeFileSync(root + "/临时目录/删除.md", "test");
       await page.click("#refresh");
       await page.click('[title="临时目录"]');
+      const readRoute = "**/api/v1/read";
+      let release;
+      const gate = new Promise((resolve) => (release = resolve));
+      await page.route(
+        readRoute,
+        async (route) => {
+          await gate;
+          await route.fulfill({
+            status: 404,
+            json: { message: "读取失败测试" },
+          });
+        },
+        { times: 1 },
+      );
+      await page.click('[title="临时目录/删除.md"]');
+      await page.waitForSelector("#opening");
+      assert.equal(await page.innerText("#opening strong"), "删除.md");
+      release();
+      await page.waitForSelector("#opening", { state: "hidden" });
+      assert(await page.isVisible("#blank"));
+      assert.equal(await page.innerText("#toast"), "读取失败测试");
+      let resume;
+      const delayed = new Promise((resolve) => (resume = resolve));
+      await page.route(
+        readRoute,
+        async (route) => {
+          const response = await route.fetch();
+          await delayed;
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      const slow = page.waitForResponse(
+        (r) =>
+          r.url().endsWith("/api/v1/read") &&
+          r.request().postDataJSON().path === "中文 A.md",
+      );
+      await page.click('nav [title="中文 A.md"]');
+      await page.waitForSelector("#opening");
       await page.click('[title="临时目录/删除.md"]');
       await page.waitForSelector(".vditor-ir [contenteditable=true]");
+      await page.waitForSelector("#opening", { state: "hidden" });
+      resume();
+      await slow;
+      assert.equal(await page.innerText("#crumb"), "临时目录/删除.md");
+      assert.equal(await page.getAttribute("#editor", "aria-busy"), null);
       for (const path of ["临时目录/删除.md", "临时目录"]) {
         const row = page.locator('nav [title="' + path + '"]');
         await row.click({ button: "right" });
