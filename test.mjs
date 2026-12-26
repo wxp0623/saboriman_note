@@ -118,6 +118,91 @@ test("转换、错密、子目录和加密保存", async () => {
   assert(!fs.existsSync(root + "/" + path + ".tar.age"));
   assert(!s.keys.has(token));
 });
+test("重命名保留分享、阻止覆盖和跨目录操作", async () => {
+  const path = "旧目录/旧文档.md";
+  fs.mkdirSync(root + "/旧目录");
+  fs.writeFileSync(root + "/" + path, "正文");
+  fs.writeFileSync(root + "/旧目录/已有.md", "保留");
+  const req = { path, dir: false, encrypted: false };
+  const { etag } = await operate("read", req, s);
+  const { id } = await operate(
+    "share/create",
+    { path, previous: null },
+    s,
+    null,
+    etag,
+  );
+  for (const name of [
+    "已有.md",
+    "../逃逸.md",
+    "子目录/新.md",
+    "无效.txt",
+    ".隐藏.md",
+  ])
+    await assert.rejects(operate("rename", { ...req, name }, s));
+  assert.equal(fs.readFileSync(root + "/旧目录/已有.md", "utf8"), "保留");
+  await operate("rename", { ...req, name: "新文档.markdown" }, s);
+  await operate(
+    "rename",
+    { path: "旧目录", name: "新目录", dir: true, encrypted: false },
+    s,
+  );
+  assert.deepEqual(await readShare(id), {
+    name: "新文档.markdown",
+    content: "正文",
+  });
+  assert.equal(
+    (await operate("share/status", { path: "新目录/新文档.markdown" }, s)).id,
+    id,
+  );
+});
+test("重命名加密目录和内部项目", async () => {
+  await operate("folders", { parent: "", name: "私密", password }, s);
+  const { token, etag } = await operate(
+    "unlock",
+    { path: "私密", password },
+    s,
+  );
+  const sub = await operate(
+    "folders",
+    { parent: "私密", name: "子目录" },
+    s,
+    token,
+    etag,
+  );
+  const file = await operate(
+    "files",
+    { parent: sub.path, name: "笔记.md" },
+    s,
+    token,
+    sub.etag,
+  );
+  const rename = { dir: true, encrypted: true, path: sub.path, name: "归档" };
+  await assert.rejects(operate("rename", rename, s, token, sub.etag), {
+    status: 412,
+  });
+  const moved = await operate("rename", rename, s, token, file.etag);
+  await operate(
+    "rename",
+    { ...rename, path: "私密", name: "保险箱" },
+    s,
+    token,
+    moved.etag,
+  );
+  const note = await operate(
+    "rename",
+    {
+      path: "保险箱/归档/笔记.md",
+      name: "记录.md",
+      dir: false,
+      encrypted: true,
+    },
+    s,
+    token,
+    moved.etag,
+  );
+  assert.equal((await operate("read", note, s, token)).content, "");
+});
 test("普通分享同步更新，加密后原链接失效", async () => {
   const path = "公开.md";
   fs.writeFileSync(root + "/" + path, "first");
@@ -376,7 +461,29 @@ test(
       await slow;
       assert.equal(await page.innerText("#crumb"), "临时目录/删除.md");
       assert.equal(await page.getAttribute("#editor", "aria-busy"), null);
-      for (const path of ["临时目录/删除.md", "临时目录"]) {
+      for (const [old, name, newPath] of [
+        ["临时目录/删除.md", "改名", "临时目录/改名.md"],
+        ["临时目录", "改名目录", "改名目录/改名.md"],
+      ]) {
+        await page.click('nav [title="' + old + '"]', { button: "right" });
+        await page.click('#file-actions [data-action="rename"]');
+        await page.fill("#modal [name=name]", name);
+        await page.click("#modal .primary");
+        await page.waitForSelector('nav [title="' + newPath + '"]');
+        assert.equal(await page.innerText("#crumb"), newPath);
+        assert(fs.existsSync(root + "/" + newPath));
+      }
+      await page.click(".vditor-ir [contenteditable=true]");
+      await page.keyboard.insertText("重命名后保存");
+      await page.click("#save");
+      await page.waitForFunction(
+        () => document.querySelector("#status").textContent === "已保存",
+      );
+      assert.match(
+        fs.readFileSync(root + "/改名目录/改名.md", "utf8"),
+        /重命名后保存/,
+      );
+      for (const path of ["改名目录/改名.md", "改名目录"]) {
         const row = page.locator('nav [title="' + path + '"]');
         await row.click({ button: "right" });
         await page.click('#file-actions [data-action="delete"]');

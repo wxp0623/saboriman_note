@@ -329,6 +329,7 @@ function showActions(item, button, x, y) {
   const privateItem = item.encrypted || inside(item.path);
   const allowed = {
     unlock: locked,
+    rename: !locked,
     export: !locked && !item.dir,
     protect: !privateItem,
     share: !privateItem && !item.dir,
@@ -341,6 +342,7 @@ function showActions(item, button, x, y) {
       actions.hidePopover();
       if (!allowed[action]) return;
       if (action === "unlock") return choose(item);
+      if (action === "rename") return renameItem(item);
       if (action === "delete") return removeItem(item);
       if (action === "protect") return encryptItem(item.path);
       if (doc?.path !== item.path) await choose(item);
@@ -359,6 +361,69 @@ function showActions(item, button, x, y) {
       button.classList.remove("context-target");
   };
   actions.querySelector("button:not([hidden])").focus({ preventScroll: true });
+}
+async function renameItem(item) {
+  await save();
+  if (opening) throw Error("请等待文档打开后再重命名");
+  const path = item.path,
+    g = grant,
+    encrypted = !!inside(path);
+  const ext = item.dir ? "" : item.name.match(/\.(md|markdown)$/i)[0];
+  modal(
+    item.dir ? "重命名文件夹" : "重命名文件",
+    path,
+    '<input name="name" aria-label="新名称" required autocomplete="off" maxlength="255">',
+    async (form) => {
+      if (g !== grant || dirty || pending || opening)
+        throw Error("状态已变化，请重新确认");
+      let name = form.name.trim();
+      if (!name) throw Error("名称不能为空");
+      if (ext && !/\.(md|markdown)$/i.test(name)) name += ext;
+      if (name === item.name) return;
+      const result = await api(
+        "rename",
+        { path, name, dir: item.dir, encrypted },
+        encrypted ? g.etag : null,
+      );
+      if (!auth || g !== grant) return;
+      const moved = (p) =>
+        p === path || p.startsWith(path + "/")
+          ? result.path + p.slice(path.length)
+          : p;
+      if (g) {
+        g.path = moved(g.path);
+        if (result.etag) g.etag = result.etag;
+      }
+      if (doc) {
+        doc.path = moved(doc.path);
+        if (result.etag && inside(doc.path)) doc.etag = result.etag;
+      }
+      parent = moved(parent);
+      selected = moved(selected);
+      for (const [folder, items] of [...tree]) {
+        const next = moved(folder);
+        if (next !== folder) tree.delete(folder);
+        for (const entry of items) {
+          if (entry.path === path) entry.name = result.path.split("/").pop();
+          entry.path = moved(entry.path);
+        }
+        if (items.includes(item))
+          items.sort(
+            (a, b) =>
+              Number(b.dir) - Number(a.dir) ||
+              a.name.localeCompare(b.name, "zh"),
+          );
+        tree.set(next, items);
+      }
+      render();
+      tell("已重命名为 " + result.path);
+    },
+  );
+  const input = $("#fields [name=name]");
+  input.value = item.name;
+  input.focus();
+  input.setSelectionRange(0, item.name.length - ext.length);
+  $("#modal .primary").textContent = "重命名";
 }
 async function removeItem(item) {
   await save();

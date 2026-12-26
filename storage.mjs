@@ -457,6 +457,86 @@ export async function operate(op, q, session, token, tag) {
       }
     }
   }
+  if (op === "rename") {
+    check(
+      p && typeof q.name === "string" && !q.name.includes("/"),
+      400,
+      "请输入有效名称",
+    );
+    check(
+      q.dir === dir && q.encrypted === !!vault,
+      409,
+      "项目已变化，请刷新后重试",
+    );
+    const name = q.name.normalize();
+    validate(name);
+    check(dir || md.test(name), 400, "文档扩展名必须是 .md 或 .markdown");
+    const target = join(p.split("/").slice(0, -1).join("/"), name);
+    if (vault) match(tag, etag);
+    if (target === p) return { path: p, etag };
+    const conflict = "已有同名文件或文件夹";
+    if (key) {
+      const newKey = target.slice(vault.length + 1);
+      check(!map.has(newKey), 409, conflict);
+      const renamed = new Map();
+      for (const [k, value] of map) {
+        const next =
+          k === key || k.startsWith(key + "/")
+            ? newKey + k.slice(key.length)
+            : k;
+        validate(join(vault, next));
+        renamed.set(next, value);
+      }
+      const sealed = await seal(await pack(renamed), pass);
+      return { path: target, etag: write(f, sealed, etag) };
+    }
+    const suffix = vault ? (dir ? ".tar.age" : ".age") : "";
+    check(Buffer.byteLength(name + suffix) <= 255, 400, "名称过长");
+    const dest = path.join(path.dirname(f), name + suffix);
+    const original = stat(f);
+    for (const ext of ["", ".age", ".tar.age"]) {
+      const candidate = path.join(path.dirname(f), name + ext);
+      const found = fs.lstatSync(candidate, { throwIfNoEntry: false });
+      // Case-only changes can resolve to the original on case-insensitive volumes.
+      check(
+        !found ||
+          (candidate === dest &&
+            found.ino === original.ino &&
+            found.dev === original.dev &&
+            candidate.toLowerCase() === f.toLowerCase()),
+        409,
+        conflict,
+      );
+    }
+    if (vault) match(etag, hash(raw(f)));
+    const { records, commit } = shareIndex();
+    let changed = false;
+    for (const record of records) {
+      if (!record.path) continue;
+      check(
+        record.path !== target && !record.path.startsWith(target + "/"),
+        409,
+        "新名称下已有分享记录，请使用其他名称",
+      );
+      if (record.path === p || record.path.startsWith(p + "/")) {
+        record.path = target + record.path.slice(p.length);
+        record.key = hash(record.path);
+        changed = true;
+      }
+    }
+    fs.renameSync(f, dest);
+    try {
+      if (changed) commit();
+    } catch (err) {
+      fs.renameSync(dest, f);
+      throw err;
+    }
+    sync(path.dirname(f));
+    const active = session.keys.get(token);
+    if (active && (active.path === p || active.path.startsWith(p + "/")))
+      active.path = target + active.path.slice(p.length);
+    return { path: target, etag };
+  }
   if (op === "delete/inspect" || op === "delete") {
     check(p && typeof p === "string");
     const entries = [],
