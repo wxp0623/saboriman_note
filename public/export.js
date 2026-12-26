@@ -35,7 +35,13 @@ const documentExport = (() => {
   .exported .hljs-string {color:#135285}
   .exported .hljs-number,.exported .hljs-title {color:#6540b2}
   .exported .hljs-comment {color:#59695f}
-  @media print { @page {margin:16mm} .exported {padding:0;max-width:none;font-size:11pt} }
+  @media print {
+    @page {margin:16mm}
+    .exported {padding:0;max-width:none;font-size:11pt}
+    .exported table {width:100%;table-layout:auto}
+    .exported tr:not(:has(> :nth-child(11))) > th {box-sizing:border-box;min-width:calc(2em + 22px)}
+    .exported :is(th,td) {white-space:normal;overflow-wrap:anywhere}
+  }
   `;
   function cancel() {
     if (!active) return;

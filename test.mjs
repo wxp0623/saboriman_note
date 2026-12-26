@@ -450,7 +450,11 @@ test(
           "",
           "|编号|说明|",
           "|---|---|",
-          ...Array.from({ length: 38 }, (_, i) => "|" + i + "|松林白打印测试|"),
+          "|0|https://example.org/" + "abcdef".repeat(22) + "|",
+          ...Array.from(
+            { length: 37 },
+            (_, i) => "|" + (i + 1) + "|松林白打印测试|",
+          ),
           "",
         ].join("\n"),
       );
@@ -641,6 +645,8 @@ test(
       }
       assert.ok(
         await pdfPreview.evaluate((root) => {
+          const [id, description] = [...root.querySelectorAll("table")].at(-1)
+            .rows[0].cells;
           const bg = (sel) =>
             getComputedStyle(root.querySelector(sel)).backgroundColor;
           return (
@@ -649,6 +655,8 @@ test(
                 root.querySelector('img[src^="data:image/' + type + '"]')
                   ?.naturalWidth > 0,
             ) &&
+            description.offsetWidth > id.offsetWidth * 2 &&
+            id.offsetHeight < 2 * parseFloat(getComputedStyle(id).lineHeight) &&
             bg("tbody tr:first-child td") !== bg("tbody tr:last-child td") &&
             bg(".language-js") === "rgb(245, 247, 244)" &&
             getComputedStyle(root.querySelector("h1")).color ===

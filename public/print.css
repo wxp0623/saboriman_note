@@ -95,7 +95,7 @@ body {
 #preview table {
   display: table;
   width: 100%;
-  table-layout: fixed;
+  table-layout: auto;
   border-collapse: collapse;
   font-size: 10pt;
   line-height: 1.5;
@@ -113,6 +113,9 @@ body {
   overflow-wrap: anywhere;
   vertical-align: top;
   background: white;
+}
+#preview tr:not(:has(> :nth-child(11))) > th {
+  min-width: calc(2em + 14pt + 2px);
 }
 #preview th {
   background: #e3eee7;
