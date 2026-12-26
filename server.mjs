@@ -241,6 +241,7 @@ function adaptExport(source) {
   if (start < 0 || end < 0) throw Error("请检查 Vditor PDF 导出接口");
   const page =
     '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/vditor/dist/index.css">' +
+    '<link rel="stylesheet" href="/print.css">' +
     '<script src="/clean.js"></script><script src="/json5.js"></script>' +
     '<script src="/vditor/dist/index.min.js"></script><script src="/render.js"></script>' +
     '<div id="preview"></div><script src="/print.js"></script>';
@@ -315,6 +316,7 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify(result));
     }
     const assets = {
+      "/print.css": "public/print.css",
       "/print.js": "public/print.js",
       "/": "public/index.html",
       "/share": "public/share.html",

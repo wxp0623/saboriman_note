@@ -337,6 +337,20 @@ test(
           "    测试 :a1, 2026-03-01, 3d",
           "```",
           "",
+          "长行与分页检查",
+          "",
+          "```js",
+          "// " + "abcdef".repeat(48),
+          ...Array.from(
+            { length: 48 },
+            (_, i) => "const item" + i + " = " + i + ";",
+          ),
+          "```",
+          "",
+          "|编号|说明|",
+          "|---|---|",
+          ...Array.from({ length: 38 }, (_, i) => "|" + i + "|松林白打印测试|"),
+          "",
         ].join("\n"),
       );
       await page.click("#refresh");
@@ -508,21 +522,6 @@ test(
       const pdfPreview = page
         .frameLocator("#vditorExportIframe")
         .locator("#preview");
-      assert.ok(
-        await pdfPreview.evaluate((root) => {
-          const bg = (sel) =>
-            getComputedStyle(root.querySelector(sel)).backgroundColor;
-          return (
-            ["png", "svg"].every(
-              (type) =>
-                root.querySelector('img[src^="data:image/' + type + '"]')
-                  ?.naturalWidth > 0,
-            ) &&
-            bg("tbody tr:first-child td") !== bg("tbody tr:last-child td") &&
-            bg(".language-js") !== "rgba(0, 0, 0, 0)"
-          );
-        }),
-      );
       if (process.env.PRINT_PROOF) {
         const proof = await browser.newPage();
         await proof.goto(url + "/health");
@@ -541,6 +540,28 @@ test(
         });
         await proof.close();
       }
+      assert.ok(
+        await pdfPreview.evaluate((root) => {
+          const bg = (sel) =>
+            getComputedStyle(root.querySelector(sel)).backgroundColor;
+          return (
+            ["png", "svg"].every(
+              (type) =>
+                root.querySelector('img[src^="data:image/' + type + '"]')
+                  ?.naturalWidth > 0,
+            ) &&
+            bg("tbody tr:first-child td") !== bg("tbody tr:last-child td") &&
+            bg(".language-js") === "rgb(245, 247, 244)" &&
+            getComputedStyle(root.querySelector("h1")).color ===
+              "rgb(38, 99, 79)" &&
+            root.querySelectorAll("figure.diagram img").length >= 4 &&
+            root.scrollWidth <= root.clientWidth + 1 &&
+            [...root.querySelectorAll("pre,pre > code")].every(
+              (e) => e.scrollHeight <= e.clientHeight + 1,
+            )
+          );
+        }),
+      );
       await page.click("#share");
       await page.click("#share-form button");
       await page.waitForSelector("#share-url");

@@ -167,7 +167,7 @@ const cleanMarkdown = (html) =>
   });
 
 const exportDelay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function renderForExport(work, content, dark, isCurrent) {
+async function renderForExport(work, content, dark, isCurrent, prepareSvg) {
   await Vditor.preview(work, normalizePicHostImages(content), {
     cdn: "/vditor",
     lang: "zh_CN",
@@ -217,11 +217,13 @@ async function renderForExport(work, content, dark, isCurrent) {
     } else {
       const svg = el.querySelector("svg");
       if (!svg) continue;
+      prepareSvg?.(svg);
       src =
         "data:image/svg+xml;charset=utf-8," +
         encodeURIComponent(new XMLSerializer().serializeToString(svg));
     }
     const img = new Image();
+    img.className = "export-chart";
     img.alt = "图表";
     img.src = src;
     chart?.dispose();
