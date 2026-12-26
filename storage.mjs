@@ -304,6 +304,18 @@ export function recover() {
 }
 // Only the serialized server request queue accesses this index. Public
 // requests never supply the filesystem path, session, or unlock handle.
+const settingsFile = path.join(internal, "upload-settings.age");
+export async function uploadSettings(password, value) {
+  check(stat(internal).isDirectory());
+  const existing = fs.existsSync(settingsFile)
+    ? raw(settingsFile, 65536)
+    : null;
+  if (value === undefined)
+    return existing ? JSON.parse(await open(existing, password, false)) : null;
+  const encrypted = await seal(Buffer.from(JSON.stringify(value)), password);
+  check(stat(internal).isDirectory());
+  write(settingsFile, encrypted, existing && hash(existing));
+}
 const indexFile = path.join(internal, "shares.json");
 function shareIndex() {
   check(stat(internal).isDirectory());

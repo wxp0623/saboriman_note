@@ -97,6 +97,9 @@
               <option value="plum" data-dark>暮光紫</option>
             </select>
           </label>
+          <button id="settings" title="设置" aria-label="设置">
+            <i data-lucide="settings"></i>
+          </button>
           <button id="logout"><i data-lucide="log-out"></i>退出</button>
         </footer>
       </aside>
@@ -205,6 +208,97 @@
         <button class="primary">生成链接</button>
       </form>
       <small id="share-feedback" role="status"></small>
+    </dialog>
+    <dialog id="preferences" aria-labelledby="settings-title">
+      <form id="settings-form" autocomplete="off">
+        <header>
+          <h2 id="settings-title">设置</h2>
+          <button type="button" id="settings-close" aria-label="关闭设置">
+            <i data-lucide="x"></i>
+          </button>
+        </header>
+        <div class="settings-tabs">
+          <button type="button" data-panel="host-panel" aria-pressed="true">
+            <i data-lucide="image-up"></i>图片上传
+          </button>
+          <button type="button" data-panel="editor-panel" aria-pressed="false">
+            <i data-lucide="sliders-horizontal"></i>编辑器
+          </button>
+        </div>
+        <section id="host-panel">
+          <label
+            >启用 PicHost 上传<input type="checkbox" id="host-enabled"
+          /></label>
+          <p id="host-address"></p>
+          <label for="host-token">API 令牌<span id="host-source"></span></label>
+          <input
+            class="field"
+            type="password"
+            autocomplete="new-password"
+            maxlength="2048"
+            id="host-token"
+            placeholder="留空保留现有令牌"
+          />
+          <label id="file-option"
+            ><input
+              type="checkbox"
+              id="host-file"
+            />清除网站令牌，改用服务器文件</label
+          >
+          <label for="host-tags">上传标签</label>
+          <input
+            class="field"
+            id="host-tags"
+            placeholder="用逗号分隔，留空不添加标签"
+          />
+          <label
+            >WebP 质量<input
+              type="number"
+              id="host-quality"
+              min="40"
+              max="100"
+              required
+          /></label>
+          <label
+            >允许加密文档上传<input type="checkbox" id="host-private"
+          /></label>
+          <p>
+            图床设置对全站生效。图片会以明文上传，加密文档每次上传前仍需确认。
+          </p>
+          <button id="host-test" type="button">
+            <i data-lucide="cloud-upload"></i>上传测试图
+          </button>
+        </section>
+        <section id="editor-panel" hidden>
+          <label>界面与 Markdown 主题<select id="pref-theme"></select></label>
+          <label
+            >打开文档时显示大纲<input type="checkbox" id="pref-outline"
+          /></label>
+          <label
+            >自动保存间隔<select id="pref-delay">
+              <option value="500">0.5 秒</option>
+              <option value="1500">1.5 秒</option>
+              <option value="3000">3 秒</option>
+              <option value="5000">5 秒</option>
+            </select></label
+          >
+          <label
+            >桌面侧栏宽度（px）<input
+              id="pref-width"
+              type="number"
+              min="220"
+              max="640"
+              required
+          /></label>
+          <p>编辑器偏好仅保存在当前浏览器。侧栏宽度会随可用空间调整。</p>
+          <button type="button" id="pref-reset">恢复编辑器默认值</button>
+        </section>
+        <small role="status" id="settings-message"></small>
+        <div class="actions">
+          <button type="button" id="settings-cancel">取消</button
+          ><button class="primary">保存设置</button>
+        </div>
+      </form>
     </dialog>
     <div id="toast" hidden></div>
   </body>

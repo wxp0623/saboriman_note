@@ -65,8 +65,9 @@ check(
       /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)),
 );
 recover();
-const { hosts, upload, privateUpload, sendImage } =
+const { hosts, settings, initSettings, updateSettings, testUpload, sendImage } =
   await import("./images.mjs");
+await initSettings(secret);
 const sessions = new Map(),
   attempts = new Map(),
   id = () => randomBytes(32).toString("hex");
@@ -100,8 +101,8 @@ async function api(req, res, op, q, file) {
     );
   const info = (x) => ({
     csrfToken: x.csrf,
-    upload: upload(),
-    privateUpload,
+    upload: settings().upload,
+    privateUpload: settings().privateUpload,
     expiresAt: x.until,
   });
   if (op === "session" && req.method === "GET") {
@@ -184,6 +185,17 @@ async function api(req, res, op, q, file) {
     cookie("", "; Max-Age=0");
     return {};
   }
+  if (op === "settings") return settings();
+  if (op === "settings/save") return updateSettings(q, secret);
+  if (op === "settings/test") {
+    check(q.version === settings().version, 409, "设置已变更，请重新打开设置");
+    check(
+      q.confirm === true && settings().upload,
+      400,
+      "请先启用图床并配置令牌",
+    );
+    return {};
+  }
   if (op === "lock") {
     for (const [k, g] of s.keys) if (g.path === q.path) s.keys.delete(k);
     return {};
@@ -203,7 +215,7 @@ async function api(req, res, op, q, file) {
   const result = await operate(op, q, s, token, req.headers["if-match"]);
   if (op === "unlock") attempts.delete(rate);
   if (op === "images") {
-    check(!result || (privateUpload && q.confirm === "yes"), 403);
+    check(!result || (settings().privateUpload && q.confirm === "yes"), 403);
     return { image: file };
   }
   if (result.etag) res.setHeader("ETag", result.etag);
@@ -281,6 +293,7 @@ const server = http.createServer(async (req, res) => {
       }
       let result = await serial(() => api(req, res, op, q, file));
       if (op === "images") result = await sendImage(result.image);
+      if (op === "settings/test") result = await testUpload();
       return res.end(JSON.stringify(result));
     }
     const assets = {

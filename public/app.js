@@ -171,6 +171,7 @@ function clearPrivate() {
 function reset() {
   $("#filter").value = "";
   $("#error").textContent = "";
+  $("#preferences").close();
   auth = null;
   grant = null;
   destroy();
@@ -484,7 +485,7 @@ function changed() {
   status("已修改");
   stats();
   clearTimeout(timer);
-  timer = setTimeout(run(save), 1500);
+  timer = setTimeout(run(save), saveDelay);
 }
 async function save() {
   if (pending) {
@@ -677,10 +678,10 @@ for (const type of ["paste", "dragover", "drop"]) {
 function mount(request) {
   hide("#blank");
   hide("#editor", false);
-  setOutline(true);
+  setOutline(defaultOutline);
   const instance = epoch,
     dark = document.body.classList.contains("dark");
-  const enabled = auth.upload && (!inside(doc.path) || auth.privateUpload);
+  applyUpload(auth);
   editor = new Vditor("editor", {
     height: "100%",
     cdn: "/vditor",
@@ -703,7 +704,7 @@ function mount(request) {
       "code",
       "inline-code",
       "link",
-      ...(enabled ? ["upload"] : []),
+      "upload",
       "table",
       "|",
       "undo",
@@ -728,7 +729,7 @@ function mount(request) {
       },
       transform: cleanMarkdown,
     },
-    outline: { enable: true, position: "right" },
+    outline: { enable: defaultOutline, position: "right" },
     input: () => {
       if (instance === epoch) changed();
     },
@@ -850,6 +851,8 @@ $("#logout").onclick = run(async () => {
 });
 channel.onmessage = ({ data }) => {
   if (data === null) reset();
+  else if (data?.uploadChanged && auth)
+    run(async () => applyUpload(await api("settings", {})))();
   else if (data === grant?.path) clearPrivate();
 };
 window.onkeydown = (e) => {
@@ -886,7 +889,7 @@ document.onvisibilitychange = async () => {
   $("main").style.visibility = "hidden";
   if (!document.hidden && auth) {
     try {
-      await api("session");
+      applyUpload(await api("session"));
       if (grant) {
         if (Date.now() >= grant.until) clearPrivate();
         else await api("check", {});
@@ -1033,3 +1036,171 @@ $("#share").onclick = run(async () => {
   show();
   shareDialog.showModal();
 });
+
+let saveDelay = 1500,
+  defaultOutline = true;
+try {
+  const delay = Number(localStorage.getItem("saboriman.delay"));
+  if ([500, 1500, 3000, 5000].includes(delay)) saveDelay = delay;
+  defaultOutline = localStorage.getItem("saboriman.outline") !== "false";
+} catch {}
+function applyUpload(info) {
+  if (!auth) return;
+  auth.upload = info.upload;
+  auth.privateUpload = info.privateUpload;
+  $("#editor").classList.toggle(
+    "no-upload",
+    !info.upload || !!(doc && inside(doc.path) && !info.privateUpload),
+  );
+}
+const preferences = $("#preferences"),
+  settingsForm = $("#settings-form"),
+  message = $("#settings-message");
+let original, initialHost;
+$("#pref-theme").replaceChildren(
+  ...[...themeSelect.options].map((option) => option.cloneNode(true)),
+);
+function editorFields(theme, outline, delay, width) {
+  $("#pref-theme").value = theme;
+  $("#pref-outline").checked = outline;
+  $("#pref-delay").value = delay;
+  $("#pref-width").value = width;
+}
+function hostFields() {
+  return {
+    version: original.version,
+    enabled: $("#host-enabled").checked,
+    privateUpload: $("#host-private").checked,
+    quality: Number($("#host-quality").value),
+    tags: $("#host-tags")
+      .value.split(/[,，]/)
+      .map((t) => t.trim())
+      .filter(Boolean),
+    useFile: $("#host-file").checked,
+    token: $("#host-token").value.trim(),
+  };
+}
+function panel(id) {
+  for (const tab of preferences.querySelectorAll("[data-panel]")) {
+    const current = tab.dataset.panel === id;
+    tab.setAttribute("aria-pressed", String(current));
+    hide("#" + tab.dataset.panel, !current);
+  }
+}
+for (const tab of preferences.querySelectorAll("[data-panel]"))
+  tab.onclick = () => panel(tab.dataset.panel);
+$("#pref-reset").onclick = () => editorFields("pine", true, 1500, 266);
+$("#host-file").onchange = () => {
+  $("#host-token").disabled = $("#host-file").checked;
+  if ($("#host-file").checked) $("#host-token").value = "";
+};
+$("#settings").onclick = run(async () => {
+  const info = await api("settings", {});
+  if (!auth || preferences.open) return;
+  original = info;
+  applyUpload(info);
+  settingsForm.reset();
+  $("#host-enabled").checked = info.enabled;
+  $("#host-private").checked = info.privateUpload;
+  $("#host-address").textContent =
+    info.endpoint || "服务器尚未配置 PicHost 地址";
+  $("#host-source").textContent = {
+    site: "已在网站保存",
+    file: "来自服务器文件",
+    none: "未配置",
+  }[info.source];
+  $("#host-token").disabled = false;
+  hide("#file-option", info.source !== "site");
+  $("#host-quality").value = info.quality;
+  $("#host-tags").value = info.tags.join(", ");
+  initialHost = JSON.stringify(hostFields());
+  editorFields(themeSelect.value, defaultOutline, saveDelay, sideWidth);
+  message.textContent = info.unreadable
+    ? "旧配置无法读取，请重新设置图床令牌。"
+    : "";
+  panel("host-panel");
+  preferences.showModal();
+});
+$("#settings-close").onclick = $("#settings-cancel").onclick = () =>
+  preferences.close();
+preferences.onclose = () => {
+  $("#host-token").value = "";
+  message.textContent = "";
+};
+function busySettings(state) {
+  for (const b of settingsForm.querySelectorAll("button,input,select"))
+    b.disabled = state;
+  if (!state) $("#host-token").disabled = $("#host-file").checked;
+}
+preferences.oncancel = (e) => {
+  if ($("#settings-close").disabled) e.preventDefault();
+};
+$("#host-test").onclick = async () => {
+  if (JSON.stringify(hostFields()) !== initialHost) {
+    message.textContent = "请先保存修改，再测试上传。";
+    return;
+  }
+  if (!original.upload) {
+    message.textContent = "请先开启上传并配置令牌。";
+    return;
+  }
+  if (
+    !confirm(
+      "将向 PicHost 上传一张 16 × 16 的测试图，图片会保留在图床中。继续？",
+    )
+  )
+    return;
+  busySettings(true);
+  message.textContent = "正在上传测试图…";
+  try {
+    await api("settings/test", { confirm: true, version: original.version });
+    message.textContent = "上传成功，已收到有效图片链接。";
+  } catch (err) {
+    message.textContent = err.message;
+  } finally {
+    busySettings(false);
+  }
+};
+settingsForm.addEventListener(
+  "invalid",
+  (e) => panel(e.target.closest("section").id),
+  true,
+);
+settingsForm.onsubmit = async (e) => {
+  e.preventDefault();
+  const next = hostFields();
+  busySettings(true);
+  try {
+    if (JSON.stringify(next) !== initialHost) {
+      message.textContent = "正在保存图床设置…";
+      const info = await api("settings/save", next);
+      applyUpload(info);
+      channel.postMessage({ uploadChanged: true });
+    }
+    if (themeSelect.value !== $("#pref-theme").value) {
+      themeSelect.value = $("#pref-theme").value;
+      themeSelect.onchange();
+    }
+    if (defaultOutline !== $("#pref-outline").checked) {
+      defaultOutline = $("#pref-outline").checked;
+      if (ready) setOutline(defaultOutline);
+    }
+    saveDelay = Number($("#pref-delay").value);
+    const width = Number($("#pref-width").value);
+    if (width !== sideWidth) {
+      sideWidth = width;
+      applyWidth();
+    }
+    try {
+      localStorage.setItem("sidebarWidth", sideWidth);
+      localStorage.setItem("saboriman.outline", defaultOutline);
+      localStorage.setItem("saboriman.delay", saveDelay);
+    } catch {}
+    preferences.close();
+    tell("设置已保存");
+  } catch (err) {
+    message.textContent = err.message;
+  } finally {
+    busySettings(false);
+  }
+};

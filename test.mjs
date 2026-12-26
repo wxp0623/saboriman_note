@@ -192,6 +192,44 @@ test(
       assert.equal(await page.title(), "saboriman");
       await page.fill("#password", password);
       await page.click("#signin .primary");
+      await page.click("#settings");
+      await page.waitForSelector("#preferences");
+      assert.match(await page.innerText("#host-source"), /服务器文件/);
+      await page.fill("#host-token", "settings-test-secret");
+      await page.fill("#host-tags", "note，笔记");
+      await page.fill("#host-quality", "82");
+      await page.uncheck("#host-enabled");
+      await page.click('[data-panel="editor-panel"]');
+      await page.selectOption("#pref-delay", "3000");
+      await page.uncheck("#pref-outline");
+      const savedSettings = page.waitForResponse((r) =>
+        r.url().endsWith("/settings/save"),
+      );
+      await page.click("#settings-form .primary");
+      const settingResponse = await savedSettings;
+      assert.equal(settingResponse.status(), 200);
+      assert(!(await settingResponse.text()).includes("settings-test-secret"));
+      assert(
+        !fs
+          .readFileSync(root + "/.vditor-internal/upload-settings.age")
+          .includes("settings-test-secret"),
+      );
+      await page.waitForSelector("#preferences", { state: "hidden" });
+      await page.reload();
+      await page.click("#settings");
+      await page.waitForSelector("#preferences");
+      assert.equal(await page.inputValue("#host-token"), "");
+      assert.equal(await page.isChecked("#host-enabled"), false);
+      assert.equal(await page.inputValue("#host-tags"), "note, 笔记");
+      assert.equal(await page.inputValue("#host-quality"), "82");
+      await page.check("#host-enabled");
+      await page.check("#host-file");
+      await page.click('[data-panel="editor-panel"]');
+      assert.equal(await page.inputValue("#pref-delay"), "3000");
+      assert.equal(await page.isChecked("#pref-outline"), false);
+      await page.click("#pref-reset");
+      await page.click("#settings-form .primary");
+      await page.waitForSelector("#preferences", { state: "hidden" });
       await page.selectOption("#theme", "ocean");
       await page.reload();
       await page.waitForSelector("aside");
@@ -260,6 +298,16 @@ test(
       await page.click('[title="临时目录/删除.md"]');
       await page.waitForSelector(".vditor-ir [contenteditable=true]");
       await page.waitForSelector("#opening", { state: "hidden" });
+      const uploadButton = page.locator('#editor [data-type="upload"]').first();
+      await uploadButton.waitFor({ state: "visible" });
+      for (const enabled of [false, true]) {
+        await page.click("#settings");
+        await page.waitForSelector("#preferences");
+        await page.setChecked("#host-enabled", enabled);
+        await page.click("#settings-form .primary");
+        await page.waitForSelector("#preferences", { state: "hidden" });
+        assert.equal(await uploadButton.isVisible(), enabled);
+      }
       resume();
       await slow;
       assert.equal(await page.innerText("#crumb"), "临时目录/删除.md");
@@ -1040,4 +1088,29 @@ test("PicHost 转码、凭据和返回域名校验", async () => {
   await assert.rejects(sendImage(new File(["<svg/>"], "a.png")), {
     status: 415,
   });
+  const { settings, updateSettings } = await import("./images.mjs");
+  const secret = randomUUID();
+  const next = {
+    ...settings(),
+    token: "changed-token",
+    useFile: false,
+    tags: ["note", "笔记"],
+    quality: 75,
+  };
+  await updateSettings(next, secret);
+  await assert.rejects(updateSettings(next, secret), { status: 409 });
+  const restarted = await import("./images.mjs?restart");
+  await restarted.initSettings(secret);
+  assert.equal(restarted.settings().source, "site");
+  assert.equal(restarted.settings().token, undefined);
+  await restarted.sendImage(file, async (target, options) => {
+    assert.equal(options.headers["auth-token"], "changed-token");
+    assert.deepEqual(JSON.parse(options.body.get("tagNames")), next.tags);
+    return Response.json({ success: true, items: [{ url }] });
+  });
+  await restarted.updateSettings(
+    { ...next, version: restarted.settings().version, enabled: false },
+    secret,
+  );
+  await assert.rejects(restarted.sendImage(file), { status: 403 });
 });
