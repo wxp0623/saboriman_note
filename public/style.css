@@ -530,13 +530,14 @@ textarea {
 }
 #editor
   .vditor-reset
-  :is(pre, code, .hljs, th, tr:nth-child(even), blockquote) {
+  :is(pre, code, .hljs, th, tbody tr:nth-child(even) > td, tr:nth-child(even), blockquote) {
   background-color: var(--pale);
   color: var(--ink);
 }
 #editor .vditor-reset :is(th, td, tr, hr) {
   border-color: var(--line);
 }
+#editor .vditor-reset tbody tr:nth-child(odd) > td,
 #editor .vditor-reset tr:nth-child(odd) {
   background: var(--bg);
 }

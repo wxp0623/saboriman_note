@@ -301,6 +301,11 @@ test(
           "}",
           "```",
           "",
+          "|项目|值|",
+          "|---|---|",
+          "|A|1|",
+          "|B|2|",
+          "",
           ">>> 引用测试",
           "",
           "```js",
@@ -482,6 +487,60 @@ test(
         });
       }
       await page.setViewportSize({ width: 1280, height: 720 });
+      async function nativePrint() {
+        await page.click('[data-type="export"]');
+        await page.evaluate(() => {
+          window.printedNote = null;
+          document.querySelector('.vditor-hint [data-type="pdf"]').click();
+          const frame = document.querySelector(
+            "#vditorExportIframe",
+          ).contentWindow;
+          frame.print = () => {
+            window.printedNote =
+              frame.document.querySelector("#preview").textContent;
+          };
+        });
+        await page.waitForFunction(() => window.printedNote !== null, null, {
+          timeout: 25000,
+        });
+      }
+      await nativePrint();
+      const pdfPreview = page
+        .frameLocator("#vditorExportIframe")
+        .locator("#preview");
+      assert.ok(
+        await pdfPreview.evaluate((root) => {
+          const bg = (sel) =>
+            getComputedStyle(root.querySelector(sel)).backgroundColor;
+          return (
+            ["png", "svg"].every(
+              (type) =>
+                root.querySelector('img[src^="data:image/' + type + '"]')
+                  ?.naturalWidth > 0,
+            ) &&
+            bg("tbody tr:first-child td") !== bg("tbody tr:last-child td") &&
+            bg(".language-js") !== "rgba(0, 0, 0, 0)"
+          );
+        }),
+      );
+      if (process.env.PRINT_PROOF) {
+        const proof = await browser.newPage();
+        await proof.goto(url + "/health");
+        await proof.setContent(
+          "<!doctype html>" +
+            (await pdfPreview.evaluate((root) => {
+              const copy = root.ownerDocument.documentElement.cloneNode(true);
+              copy.querySelectorAll("script").forEach((el) => el.remove());
+              return copy.outerHTML;
+            })),
+        );
+        await proof.pdf({
+          path: process.env.PRINT_PROOF,
+          format: "A4",
+          printBackground: false,
+        });
+        await proof.close();
+      }
       await page.click("#share");
       await page.click("#share-form button");
       await page.waitForSelector("#share-url");
@@ -572,24 +631,10 @@ test(
       const nativeHTML = await nativeDownload("html", "测试.html");
       assert.match(nativeHTML, /hello markdown/);
       assert.ok(nativeHTML.includes(url + "/vditor/dist/method.min.js"));
-      await page.click('[data-type="export"]');
-      await page.click('.vditor-hint [data-type="pdf"]');
-      await page.waitForFunction(() =>
-        document
-          .querySelector("#vditorExportIframe")
-          .contentDocument.querySelector("#preview"),
-      );
-      await page.evaluate(() => {
-        const frame = document.querySelector(
-          "#vditorExportIframe",
-        ).contentWindow;
-        frame.print = () => {
-          window.printedNote =
-            frame.document.querySelector("#preview").textContent;
-        };
-      });
-      await page.waitForFunction(() =>
-        window.printedNote?.includes("hello markdown"),
+      await nativePrint();
+      assert.match(
+        await page.evaluate(() => window.printedNote),
+        /hello markdown/,
       );
       await page.waitForTimeout(2400);
       assert.match(

@@ -165,3 +165,76 @@ const cleanMarkdown = (html) =>
     ],
     FORBID_ATTR: ["style", "srcset"],
   });
+
+const exportDelay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function renderForExport(work, content, dark, isCurrent) {
+  await Vditor.preview(work, normalizePicHostImages(content), {
+    cdn: "/vditor",
+    lang: "zh_CN",
+    icon: "",
+    mode: dark ? "dark" : "light",
+    markdown: { sanitize: true },
+    render: { media: { enable: false } },
+    hljs: { enable: true, style: dark ? "github-dark" : "github" },
+    theme: {
+      current: dark ? "dark" : "light",
+      path: "/vditor/dist/css/content-theme",
+    },
+    transform: cleanMarkdown,
+  });
+  // Diagram plugins render asynchronously after Vditor.preview resolves.
+  const diagrams = [
+    ...work.querySelectorAll(
+      ".language-echarts,.language-mindmap,.language-graphviz,.language-mermaid,.language-flowchart,.language-wavedrom,.language-markmap",
+    ),
+  ];
+  const end = Date.now() + 16000;
+  while (
+    isCurrent() &&
+    Date.now() < end &&
+    diagrams.some(
+      (el) =>
+        !el.querySelector("canvas,svg") &&
+        !el.classList.contains("vditor-reset--error"),
+    )
+  )
+    await exportDelay(80);
+  if (!isCurrent()) return;
+  for (const el of diagrams) {
+    const chart = window.echarts?.getInstanceByDom(el);
+    let src;
+    if (chart) {
+      // A canvas exists before ECharts finishes animating the series.
+      const options = chart.getOption();
+      options.animation = false;
+      for (const series of options.series || []) series.animation = false;
+      chart.setOption(options, { notMerge: true, silent: true });
+      src = chart.getDataURL({
+        type: "png",
+        pixelRatio: 2,
+        backgroundColor: dark ? "#202426" : "white",
+      });
+    } else {
+      const svg = el.querySelector("svg");
+      if (!svg) continue;
+      src =
+        "data:image/svg+xml;charset=utf-8," +
+        encodeURIComponent(new XMLSerializer().serializeToString(svg));
+    }
+    const img = new Image();
+    img.alt = "图表";
+    img.src = src;
+    chart?.dispose();
+    el.replaceWith(img);
+  }
+}
+async function preparePrint(output) {
+  for (const img of output.querySelectorAll("img")) img.loading = "eager";
+  await Promise.race([
+    Promise.allSettled(
+      [...output.querySelectorAll("img")].map((img) => img.decode()),
+    ),
+    exportDelay(8000),
+  ]);
+  await document.fonts.ready;
+}

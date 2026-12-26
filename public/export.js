@@ -14,7 +14,6 @@ const documentExport = (() => {
   const status = dialog.querySelector("small");
   const controls = dialog.querySelectorAll("[data-format]");
   let active;
-  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const css = `
   .exported {box-sizing:border-box;color:#22332e;background:white;max-width:860px;margin:auto;
     font:16px/1.8 system-ui,"Microsoft YaHei",sans-serif;overflow-wrap:anywhere;padding:32px 5%}
@@ -25,7 +24,9 @@ const documentExport = (() => {
   .exported blockquote {margin:1em 0;padding:4px 16px;border-left:4px solid #639984;background:#f2f6f4}
   .exported table {border-collapse:collapse;max-width:100%}
   .exported td,.exported th {border:1px solid #ccd6d1;padding:6px 10px}
-  .exported th {background:#f2f6f4}
+  .exported th {background:#dce8e3}
+  .exported tbody tr:nth-child(even) td {background:#edf3f0}
+  .exported {-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .exported tr {break-inside:avoid}
   .exported pre,.exported code {font-family:Consolas,monospace;font-size:14px;background:#f3f6f5;color:#20372e}
   .exported pre {white-space:pre-wrap;padding:12px 16px;border-radius:6px}
@@ -79,59 +80,8 @@ const documentExport = (() => {
     work.inert = true;
     document.body.append(work);
     const dark = document.body.classList.contains("dark");
-    await Vditor.preview(work, normalizePicHostImages(job.note.content), {
-      cdn: "/vditor",
-      lang: "zh_CN",
-      icon: "",
-      mode: dark ? "dark" : "light",
-      markdown: { sanitize: true },
-      render: { media: { enable: false } },
-      hljs: { enable: true, style: dark ? "github-dark" : "github" },
-      theme: {
-        current: dark ? "dark" : "light",
-        path: "/vditor/dist/css/content-theme",
-      },
-      transform: cleanMarkdown,
-    });
-    // Diagram plugins render asynchronously after Vditor.preview resolves.
-    const diagrams = [
-      ...work.querySelectorAll(
-        ".language-echarts,.language-mindmap,.language-graphviz,.language-mermaid,.language-flowchart,.language-wavedrom,.language-markmap",
-      ),
-    ];
-    const end = Date.now() + 12000;
-    while (
-      active === job &&
-      Date.now() < end &&
-      diagrams.some(
-        (el) =>
-          !el.querySelector("canvas,svg") &&
-          !el.classList.contains("vditor-reset--error"),
-      )
-    )
-      await delay(80);
+    await renderForExport(work, job.note.content, dark, () => active === job);
     if (active !== job) return;
-    for (const el of diagrams) {
-      const chart = window.echarts?.getInstanceByDom(el);
-      let src;
-      if (chart) {
-        src = chart.getDataURL({
-          type: "png",
-          pixelRatio: 2,
-          backgroundColor: dark ? "#202426" : "white",
-        });
-      } else {
-        const svg = el.querySelector("svg");
-        if (!svg) continue;
-        src =
-          "data:image/svg+xml;charset=utf-8," +
-          encodeURIComponent(new XMLSerializer().serializeToString(svg));
-      }
-      const img = new Image();
-      img.alt = "图表";
-      img.src = src;
-      el.replaceWith(img);
-    }
     work
       .querySelectorAll(".vditor-copy,script,iframe,button,textarea,form,style")
       .forEach((el) => el.remove());
@@ -188,13 +138,7 @@ const documentExport = (() => {
     style.textContent = css;
     output.prepend(style);
     document.body.append(output);
-    for (const img of output.querySelectorAll("img")) img.loading = "eager";
-    await Promise.race([
-      Promise.allSettled(
-        [...output.querySelectorAll("img")].map((img) => img.decode()),
-      ),
-      delay(8000),
-    ]);
+    await preparePrint(output);
     if (active !== job) return;
     dialog.close();
     document.body.classList.add("printing-note");
