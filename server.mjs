@@ -8,7 +8,9 @@ import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 const env = process.env,
   port = Number(env.PORT || 8080),
-  origin = env.PUBLIC_ORIGIN || "http://127.0.0.1:" + port;
+  origins = (env.PUBLIC_ORIGIN || "http://127.0.0.1:" + port)
+    .split(",")
+    .map((x) => x.trim());
 const hashFile = env.LOGIN_HASH_FILE || "secrets/login_hash";
 if (process.argv[2] === "healthcheck")
   process.exit(
@@ -50,19 +52,31 @@ if (!env.NOTES_ROOT && !fs.existsSync("notes"))
 const { operate, check, recover, readShare } = await import("./storage.mjs");
 const secret = fs.readFileSync(hashFile, "utf8").trim();
 check(/^\$argon2id\$v=19\$m=65536,t=3,p=1\$[\w+/]+\$[\w+/]+$/.test(secret));
-const secure = origin.startsWith("https://");
-const publicURL = new URL(origin);
-const lanHTTP =
+const allowedOrigins = new Set(origins);
+const lanHTTPOrigin = (url) =>
   env.ALLOW_LAN_HTTP === "true" &&
-  publicURL.protocol === "http:" &&
+  url.protocol === "http:" &&
   /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)\d+(?:\.\d+){1,2}$/.test(
-    publicURL.hostname,
+    url.hostname,
   );
 check(
-  publicURL.origin === origin &&
-    (secure ||
-      lanHTTP ||
-      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)),
+  allowedOrigins.size === origins.length &&
+    origins.every((candidate) => {
+      let url;
+      try {
+        url = new URL(candidate);
+      } catch {
+        return false;
+      }
+      return (
+        url.origin === candidate &&
+        (url.protocol === "https:" ||
+          lanHTTPOrigin(url) ||
+          /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(candidate))
+      );
+    }),
+  400,
+  "请检查 PUBLIC_ORIGIN",
 );
 recover();
 const { hosts, settings, initSettings, updateSettings, testUpload, sendImage } =
@@ -89,14 +103,15 @@ function serial(fn) {
 async function api(req, res, op, q, file) {
   prune();
   const sid = req.headers.cookie?.match(/(?:^|; )note=([a-f0-9]{64})/)?.[1],
-    s = sessions.get(sid);
+    s = sessions.get(sid),
+    requestOrigin = req.headers.origin;
   const cookie = (value, extra = "") =>
     res.setHeader(
       "Set-Cookie",
       "note=" +
         value +
         "; HttpOnly; SameSite=Strict; Path=/" +
-        (secure ? "; Secure" : "") +
+        (requestOrigin?.startsWith("https://") ? "; Secure" : "") +
         extra,
     );
   const info = (x) => ({
@@ -109,7 +124,11 @@ async function api(req, res, op, q, file) {
     check(s, 401);
     return info(s);
   }
-  check(req.headers.origin === origin, 403, "请检查 PUBLIC_ORIGIN");
+  check(
+    allowedOrigins.has(requestOrigin),
+    403,
+    "请检查 PUBLIC_ORIGIN（允许的地址：" + origins.join("、") + "）",
+  );
   if (req.method === "PUT" && op === "files") op = "save";
   else check(req.method === "POST" && op !== "save", 405);
   if (op === "shared") {

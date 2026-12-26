@@ -135,6 +135,58 @@ test("普通分享同步更新，加密后原链接失效", async () => {
   await operate("encrypt", { path, password, digest }, s);
   await assert.rejects(readShare(id), { status: 404 });
 });
+test("多个来源地址分别通过校验并按访问协议设置 Cookie", async () => {
+  const dir = fs.mkdtempSync("test-origin-"),
+    file = dir + "/.hash",
+    port = 18944,
+    url = "http://127.0.0.1:" + port,
+    lan = "http://192.168.1.193:8044",
+    remote = "https://notes.example.test";
+  fs.writeFileSync(
+    file,
+    await hash(password, {
+      memoryCost: 65536,
+      timeCost: 3,
+      parallelism: 1,
+      algorithm: 2,
+    }),
+  );
+  const child = spawn(process.execPath, ["server.mjs"], {
+    env: {
+      ...process.env,
+      PORT: String(port),
+      PUBLIC_ORIGIN: remote + "," + lan,
+      ALLOW_LAN_HTTP: "true",
+      LOGIN_HASH_FILE: file,
+      NOTES_ROOT: dir,
+    },
+    stdio: "inherit",
+  });
+  try {
+    for (let i = 0; i < 50; i++) {
+      try {
+        if ((await fetch(url + "/health")).ok) break;
+      } catch {}
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const login = (origin) =>
+      fetch(url + "/api/v1/login", {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+    const viaRemote = await login(remote);
+    assert.equal(viaRemote.status, 200);
+    assert.match(viaRemote.headers.get("set-cookie"), /; Secure/);
+    const viaLAN = await login(lan);
+    assert.equal(viaLAN.status, 200);
+    assert.doesNotMatch(viaLAN.headers.get("set-cookie"), /; Secure/);
+    assert.equal((await login("http://192.168.1.194:8044")).status, 403);
+  } finally {
+    child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 test(
   "浏览器登录、新建、保存和退出",
   { skip: !process.env.CHROME },
