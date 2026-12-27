@@ -158,7 +158,7 @@ nav,
   min-height: 0;
 }
 header {
-  height: 64px;
+  height: 48px;
   flex-shrink: 0;
   justify-content: space-between;
 }
@@ -202,6 +202,7 @@ nav .context-target {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
+#tab-actions,
 #file-actions {
   position: fixed;
   inset: auto;
@@ -214,6 +215,7 @@ nav .context-target {
   border-radius: 12px;
   box-shadow: 0 8px 28px #102c2526;
 }
+#tab-actions button,
 #file-actions button {
   width: 100%;
   justify-content: flex-start;
@@ -272,7 +274,7 @@ main > article {
 }
 #opening {
   position: absolute;
-  inset: 64px 0 46px;
+  inset: 48px 0 46px;
   z-index: 15;
   display: grid;
   place-content: center;
@@ -651,6 +653,12 @@ textarea {
   ) {
   background-color: var(--pale);
   color: var(--ink);
+}
+#editor
+  .vditor-reset
+  [data-type="html-block"]
+  > pre.vditor-ir__preview:has(img) {
+  background-color: transparent;
 }
 #editor .vditor-reset :is(th, td, tr, hr) {
   border-color: var(--line);
@@ -1045,24 +1053,55 @@ aside footer button {
   gap: 5px;
 }
 #preferences:has(#plugin-panel:not([hidden])) {
-  width: min(510px, 94vw);
+  width: min(580px, 94vw);
 }
-#plugin-panel > label {
+#plugin-panel .plugin-card {
   padding: 6px 0 10px;
   border-bottom: 1px solid var(--line);
 }
-#plugin-panel small {
-  display: inline;
-  color: var(--sub);
-  font-size: 11px;
-  font-weight: 400;
-}
 #plugin-panel summary {
   cursor: pointer;
-  color: var(--accent);
+  width: fit-content;
+  color: var(--link, var(--accent));
+  margin-top: 5px;
+  font-size: 13px;
 }
-#plugin-panel details label {
+#plugin-panel details label,
+#plugin-panel details p {
   margin-top: 8px;
+}
+#preferences #template-picker {
+  width: 70%;
+  min-width: 0;
+}
+#plugin-panel .template-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin: 12px 0;
+}
+#plugin-panel .template-entry input {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: var(--bg);
+}
+#plugin-panel .template-entry textarea {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  height: 144px;
+  resize: vertical;
+  font-family: monospace;
+}
+#plugin-panel details > button {
+  display: inline-flex;
+  margin-right: 8px;
+}
+#preferences #plugin-panel button {
+  color: var(--link, var(--accent));
+}
+#preferences #plugin-panel button:hover {
+  background: var(--hover);
 }
 #full-search {
   padding: 2px;
@@ -1192,4 +1231,85 @@ aside button.drop-target {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
   background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+#documents {
+  display: flex;
+  flex: none;
+  gap: 5px;
+  padding: 5px 12px;
+  background: var(--pale);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+#documents > div {
+  display: flex;
+  align-items: center;
+  min-width: 128px;
+  max-width: 240px;
+  background: color-mix(in srgb, var(--hover) 60%, var(--bg));
+  padding: 2px 4px 2px 0;
+  color: var(--sub);
+  border: 1px solid transparent;
+  border-radius: 7px;
+}
+#documents > div:hover {
+  background: var(--hover);
+}
+#documents > div:has([aria-current]) {
+  z-index: 1;
+  background: color-mix(in srgb, var(--accent) 22%, var(--hover));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  color: var(--ink);
+  box-shadow: inset 0 -2px var(--accent);
+}
+#documents button {
+  padding: 5px;
+  border-radius: 5px;
+}
+#documents button:first-child {
+  background: transparent;
+  display: block;
+  flex: 1;
+  padding: 3px 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  font-size: 13px;
+}
+#documents button:not(:first-child) {
+  flex: none;
+}
+#documents svg {
+  width: 14px;
+  height: 14px;
+}
+#documents [aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--hover);
+}
+#documents [aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+body:not(.dark) #documents > div {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+  border-color: color-mix(in srgb, var(--accent) 26%, var(--bg));
+  color: var(--ink);
+}
+body:not(.dark) #documents > div:hover {
+  background: color-mix(in srgb, var(--accent) 24%, var(--bg));
+}
+body:not(.dark) #documents > div:has([aria-current]) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+body:not(.dark)
+  #documents
+  > div:has([aria-current])
+  button:not(:first-child):hover {
+  background: #ffffff30;
+  color: white;
 }

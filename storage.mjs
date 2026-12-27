@@ -316,6 +316,72 @@ export async function uploadSettings(password, value) {
   check(stat(internal).isDirectory());
   write(settingsFile, encrypted, existing && hash(existing));
 }
+// 单站点共享插件设置，沿用笔记目录的原子写入和版本检查。
+const pluginFile = path.join(internal, "plugins.json");
+const pluginOptions = {
+  format: ["iso", "cn"],
+  align: ["left", "center", "right"],
+  kind: ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"],
+  refs: ["show", "hide"],
+  snippets: ["show", "hide"],
+};
+function validatePlugins(value) {
+  check(value && typeof value === "object" && !Array.isArray(value));
+  for (const [key, v] of Object.entries(value)) {
+    if (
+      [
+        "templates",
+        "date",
+        "image",
+        "table",
+        "callout",
+        "links",
+        "search",
+      ].includes(key)
+    )
+      check(typeof v === "boolean");
+    else if (Object.hasOwn(pluginOptions, key))
+      check(pluginOptions[key].includes(v));
+    else if (["width", "cols", "rows"].includes(key))
+      check(
+        Number.isInteger(v) &&
+          v >= (key === "width" ? 10 : 1) &&
+          v <= (key === "cols" ? 20 : 100),
+      );
+    else if (key === "templateList") {
+      check(Array.isArray(v) && v.length);
+      const names = new Set();
+      for (const item of v) {
+        check(
+          item &&
+            typeof item.name === "string" &&
+            item.name.trim() &&
+            typeof item.body === "string" &&
+            item.body.trim() &&
+            Object.keys(item).length === 2,
+        );
+        check(!names.has(item.name.trim()), 400, "模板名称不能重复");
+        names.add(item.name.trim());
+      }
+    } else check(false, 400, "未知插件设置，请刷新页面");
+  }
+}
+export function pluginSettings(version, value) {
+  check(stat(internal).isDirectory());
+  const current = fs.existsSync(pluginFile) ? raw(pluginFile, 5 * MB) : null;
+  const tag = current ? hash(current) : null;
+  if (value === undefined) {
+    if (version === tag) return { version: tag };
+    const prefs = current ? JSON.parse(current) : {};
+    validatePlugins(prefs);
+    return { version: tag, prefs };
+  }
+  check(version === tag, 409, "其他设备已修改插件配置，请关闭设置后重新打开。");
+  validatePlugins(value);
+  const bytes = Buffer.from(JSON.stringify(value));
+  check(bytes.length <= 5 * MB, 413, "插件设置和模板合计不能超过 5 MB");
+  return { version: write(pluginFile, bytes, tag) };
+}
 const indexFile = path.join(internal, "shares.json");
 function shareIndex() {
   check(stat(internal).isDirectory());

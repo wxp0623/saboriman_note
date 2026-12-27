@@ -326,10 +326,57 @@ test(
       page.on("console", (m) => {
         if (m.type() === "error") console.log(m.text().slice(0, 180));
       });
+      for (let i = 1; i <= 7; i++)
+        fs.writeFileSync(root + "/标签" + i + ".md", "内容" + i);
       await page.goto(url);
       assert.equal(await page.title(), "saboriman");
+      await page.evaluate(() =>
+        localStorage.setItem(
+          "saboriman.plugins.v1",
+          JSON.stringify({ rows: 4 }),
+        ),
+      );
       await page.fill("#password", password);
       await page.click("#signin .primary");
+      const tabNames = page.locator("#documents button:first-child");
+      const openTab = async (i) => {
+        await page.click('nav [title="标签' + i + '.md"]');
+        await page.waitForSelector(
+          '#documents [aria-current][title="标签' + i + '.md"]',
+        );
+        await page.waitForSelector("#opening", { state: "hidden" });
+      };
+      await openTab(1);
+      const togglePin = async (i, title) => {
+        await page.click('#documents [title="标签' + i + '.md"]', {
+          button: "right",
+        });
+        assert.equal(await page.innerText("#tab-actions button"), title);
+        await page.click("#tab-actions button");
+      };
+      await togglePin(1, "固定");
+      for (let i = 2; i <= 6; i++) await openTab(i);
+      assert.deepEqual(
+        await tabNames.allTextContents(),
+        [1, 6, 5, 4, 3].map((i) => "标签" + i + ".md"),
+      );
+      await page.click('#documents [title="标签4.md"]');
+      await page.waitForSelector('#documents [aria-current][title="标签4.md"]');
+      await page.waitForSelector("#opening", { state: "hidden" });
+      assert.deepEqual(
+        await tabNames.allTextContents(),
+        [1, 4, 6, 5, 3].map((i) => "标签" + i + ".md"),
+      );
+      for (const i of [4, 6, 5, 3]) await togglePin(i, "固定");
+      await page.click('nav [title="标签7.md"]');
+      await page.waitForSelector('#toast:has-text("均已固定")');
+      assert.equal(await tabNames.count(), 5);
+      await togglePin(3, "取消固定");
+      await openTab(7);
+      await page.click('#documents [aria-label="关闭 标签7.md"]');
+      await page.waitForSelector('#documents [aria-current][title="标签4.md"]');
+      assert.equal(await tabNames.count(), 4);
+      await page.reload();
       await page.click("#settings");
       await page.waitForSelector("#preferences");
       await page.click('[data-panel="plugin-panel"]');
@@ -337,6 +384,43 @@ test(
         await page.locator('#plugin-panel [role="switch"]').count(),
         7,
       );
+      assert.equal(await page.locator("#plugin-panel details").count(), 7);
+      await page.click("#config-templates summary");
+      await page.fill(".template-entry input", "未保存的修改");
+      await page.mouse.click(4, 4);
+      await page.waitForSelector("#preferences", { state: "hidden" });
+      await page.click("#settings");
+      await page.click('[data-panel="plugin-panel"]');
+      await page.click("#config-templates summary");
+      assert.equal(await page.inputValue(".template-entry input"), "会议记录");
+      await page.click('#config-templates button:has-text("新增模板")');
+      assert.equal(await page.locator(".template-entry").count(), 1);
+      await page.fill(".template-entry input", "测试周报");
+      await page
+        .locator(".template-entry textarea")
+        .last()
+        .fill("## 周报 {{weekday}}\n\n本周进展");
+      await page.selectOption("#template-picker", "0");
+      assert.equal(await page.inputValue(".template-entry input"), "会议记录");
+      await page.selectOption("#template-picker", { label: "测试周报" });
+      assert.equal(
+        await page.inputValue(".template-entry textarea"),
+        "## 周报 {{weekday}}\n\n本周进展",
+      );
+      await page.click("#config-templates summary");
+      await page.click("#config-table summary");
+      assert.equal(await page.inputValue("#plugin-rows"), "4");
+      const second = await browser.newPage();
+      second.setDefaultTimeout(6000);
+      await second.goto(url);
+      await second.fill("#password", password);
+      await second.click("#signin .primary");
+      await second.click("#settings");
+      await second.click('[data-panel="plugin-panel"]');
+      await second.click("#config-table summary");
+      assert.equal(await second.inputValue("#plugin-rows"), "4");
+      await second.fill("#plugin-rows", "8");
+      await page.fill("#plugin-rows", "6");
       await page.uncheck("#plug-date");
       await page.click('[data-panel="host-panel"]');
       assert.match(await page.innerText("#host-source"), /服务器文件/);
@@ -361,6 +445,20 @@ test(
           .includes("settings-test-secret"),
       );
       await page.waitForSelector("#preferences", { state: "hidden" });
+      await second.click("#settings-form .primary");
+      await second.waitForSelector('#settings-message:has-text("其他设备")');
+      await second.click("#settings-cancel");
+      await second.click("#settings");
+      await second.click('[data-panel="plugin-panel"]');
+      assert.equal(await second.inputValue("#plugin-rows"), "6");
+      assert.equal(await second.isChecked("#plug-date"), false);
+      await second.click("#config-templates summary");
+      await second.selectOption("#template-picker", { label: "测试周报" });
+      assert.equal(
+        await second.inputValue(".template-entry input"),
+        "测试周报",
+      );
+      await second.close();
       await page.reload();
       await page.click("#settings");
       await page.waitForSelector("#preferences");
@@ -484,6 +582,7 @@ test(
         document.querySelector(".vditor-ir").innerText.includes("🚀"),
       );
       await pluginMenu("table");
+      assert.equal(await page.inputValue('#tool-fields [name="rows"]'), "6");
       await page.fill("#tool-fields textarea", "项目\t金额\n苹果\t10");
       await page.click("#tool-form .primary");
       await page.waitForSelector(".vditor-ir table");
@@ -510,7 +609,13 @@ test(
       await page.click('[data-action="backlinks"]');
       await page.waitForSelector("#tool-results button");
       assert.match(await page.innerText("#tool-results"), /删除.md/);
-      await page.keyboard.press("Escape");
+      await page.mouse.click(4, 4);
+      await page.waitForSelector("#tool-dialog", { state: "hidden" });
+      await pluginMenu("templates");
+      await page.click('#tool-results button:has-text("测试周报")');
+      await page.waitForFunction(() =>
+        document.querySelector(".vditor-ir").innerText.includes("周报 星期"),
+      );
       await pluginMenu("templates");
       await page.click("#tool-results button:first-child");
       await page.waitForFunction(() =>
@@ -593,7 +698,9 @@ test(
         const row = page.locator('nav [title="' + path + '"]');
         await row.click({ button: "right" });
         await page.click('#file-actions [data-action="delete"]');
-        await page.click("#cancel");
+        await page.waitForSelector("#modal");
+        await page.mouse.click(4, 4);
+        await page.waitForSelector("#modal", { state: "hidden" });
         assert(fs.existsSync(root + "/" + path));
         await row.click({ button: "right" });
         await page.click('#file-actions [data-action="delete"]');
@@ -1002,7 +1109,8 @@ test(
       await page.click('nav [title="图表.md"]', { button: "right" });
       await page.click('#file-actions [data-action="export"]');
       await page.waitForSelector("#export-dialog");
-      await page.keyboard.press("Escape");
+      await page.mouse.click(4, 4);
+      await page.waitForSelector("#export-dialog", { state: "hidden" });
       await page.click('nav [title="图表.md"]', { button: "right" });
       await page.click('#file-actions [data-action="protect"]');
       await page.waitForSelector("#modal");
@@ -1183,8 +1291,13 @@ test(
       }
       await guest.reload();
       await guest.waitForSelector("#gate");
-      page.once("dialog", (d) => d.accept());
       await page.click("#share-revoke");
+      await page.waitForSelector("#confirmation");
+      await page.mouse.click(4, 4);
+      await page.waitForSelector("#confirmation", { state: "hidden" });
+      assert(await page.isVisible("#share-revoke"));
+      await page.click("#share-revoke");
+      await page.click("#confirmation .primary");
       await page.waitForSelector("#share-form");
       await guest.reload();
       await guest.getByText("分享不存在或已取消").waitFor();
@@ -1311,8 +1424,8 @@ test(
       await page.click(".vditor-ir [contenteditable=true]");
       await page.keyboard.insertText("private text");
       await page.waitForTimeout(250);
-      page.on("dialog", (d) => d.accept());
       await page.click("#lock");
+      await page.click("#confirmation .primary");
       await page.waitForSelector("#lock", { state: "hidden" });
       assert(!fs.readFileSync(root + "/日记.md.age").includes("private text"));
       await page.click('button[title="日记.md"]');

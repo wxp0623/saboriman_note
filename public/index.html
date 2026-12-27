@@ -136,6 +136,12 @@
             <i data-lucide="list-tree"></i>
           </button>
         </header>
+        <div
+          id="documents"
+          role="group"
+          aria-label="最近打开的文档"
+          hidden
+        ></div>
         <section id="blank">
           <i data-lucide="book-open-text"></i>
           <h2>打开或新建一篇笔记</h2>
@@ -156,6 +162,9 @@
         </footer>
       </article>
     </main>
+    <div id="tab-actions" popover role="menu" aria-label="标签操作">
+      <button role="menuitem"></button>
+    </div>
     <div id="file-actions" popover role="menu" aria-label="文件操作">
       <button role="menuitem" data-action="unlock">
         <i data-lucide="lock-open"></i>解锁</button
@@ -350,6 +359,15 @@
         <small role="status"></small>
         <div id="tool-results"></div>
         <div class="actions"><button class="primary">插入</button></div>
+      </form>
+    </dialog>
+    <dialog id="confirmation" aria-labelledby="confirmation-text">
+      <form method="dialog">
+        <p id="confirmation-text"></p>
+        <div class="actions">
+          <button value="cancel" autofocus>取消</button>
+          <button class="primary" value="accept">确定</button>
+        </div>
       </form>
     </dialog>
     <div id="toast" hidden></div>

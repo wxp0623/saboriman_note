@@ -50,12 +50,54 @@ async function api(op, data, tag) {
   });
   const out = await response.json();
   if (!response.ok) {
-    if (response.status === 401 && auth) reset();
+    if (response.status === 401 && auth && op !== "plugins") reset();
     if (response.status === 423 && headers["X-Unlock-Token"] === grant?.token)
       clearPrivate();
     throw Object.assign(Error(out.message), { code: response.status });
   }
   return out;
+}
+// 所有原生弹窗共用遮罩关闭行为，保留各自的 cancel 和 close 清理逻辑。
+for (const dialog of document.querySelectorAll("dialog")) {
+  if ("closedBy" in dialog) {
+    dialog.closedBy = "any";
+    continue;
+  }
+  let startedOutside = false;
+  function outside(event) {
+    const box = dialog.getBoundingClientRect();
+    return (
+      event.target === dialog &&
+      (event.clientX < box.left ||
+        event.clientX > box.right ||
+        event.clientY < box.top ||
+        event.clientY > box.bottom)
+    );
+  }
+  dialog.addEventListener("pointerdown", (e) => {
+    startedOutside = e.button === 0 && outside(e);
+  });
+  dialog.addEventListener("click", (e) => {
+    if (!startedOutside || !outside(e)) return;
+    startedOutside = false;
+    if (dialog.requestClose) dialog.requestClose();
+    else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true })))
+      dialog.close();
+  });
+}
+const confirmation = $("#confirmation");
+function confirmAction(text) {
+  if (confirmation.open) return Promise.resolve(false);
+  $("#confirmation-text").textContent = text;
+  confirmation.returnValue = "";
+  return new Promise((resolve) => {
+    confirmation.onclose = () => {
+      confirmation.onclose = null;
+      $("#confirmation-text").textContent = "";
+      resolve(confirmation.returnValue === "accept");
+    };
+    confirmation.showModal();
+  });
 }
 function modal(title, text, fields = "", submit) {
   const dialog = $("dialog");
@@ -163,8 +205,10 @@ function clearPrivate() {
   if (!grant) return;
   if (opening && inside(opening.path)) finishOpening(opening);
   $("dialog").close();
+  confirmation.close();
   if (inside(doc?.path || "")) destroy();
   for (const k of tree.keys()) if (inside(k)) tree.delete(k);
+  documents = documents.filter((tab) => !inside(tab.path));
   grant = null;
   selected = parent = "";
   $("#filter").value = "";
@@ -172,10 +216,13 @@ function clearPrivate() {
   if (!doc) status("已锁定");
 }
 function reset() {
+  confirmation.close();
   $("#filter").value = "";
   $("#error").textContent = "";
   $("#preferences").close();
   auth = null;
+  notePlugins.resetPrefs();
+  documents = [];
   grant = null;
   destroy();
   tree.clear();
@@ -189,6 +236,141 @@ function reset() {
 function displayFile(path) {
   return showExtension ? path : path.replace(/\.(md|markdown)$/i, "");
 }
+const maxDocuments = 5;
+let documents = [];
+
+function checkCapacity(path) {
+  if (
+    documents.length >= maxDocuments &&
+    documents.every((tab) => tab.pinned && tab.path !== path)
+  )
+    throw Error("5 个文档均已固定，请先取消固定或关闭一个文档");
+}
+
+function rememberDocument(path) {
+  const tab = documents.find((t) => t.path === path) || { path, pinned: false };
+  documents = [tab, ...documents.filter((t) => t !== tab)];
+  if (documents.length > maxDocuments)
+    documents.splice(
+      documents.findLastIndex((t) => !t.pinned),
+      1,
+    );
+}
+
+function openDocument(tab) {
+  return choose({ path: tab.path, name: tab.path.split("/").pop() });
+}
+
+async function closeDocument(tab) {
+  if (opening) throw Error("请等待文档打开");
+  if (doc?.path === tab.path) {
+    const next = documents.find((t) => t !== tab);
+    if (next) {
+      await openDocument(next);
+      if (doc?.path !== next.path) return;
+    } else {
+      await save();
+      if (opening || dirty || doc?.path !== tab.path) return;
+      destroy();
+      selected = parent;
+    }
+  }
+  documents = documents.filter((t) => t !== tab);
+  render();
+}
+
+function renderDocuments() {
+  const bar = $("#documents");
+  const menu = $("#tab-actions");
+  menu.hidePopover();
+  const animate = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const previous = new Map();
+  if (animate) {
+    for (const row of bar.children)
+      previous.set(
+        row.firstElementChild.title,
+        row.getBoundingClientRect().left,
+      );
+  }
+  bar.hidden = !documents.length;
+  bar.replaceChildren();
+  const ordered = [...documents].sort(
+    (a, b) => Number(b.pinned) - Number(a.pinned),
+  );
+  for (const tab of ordered) {
+    const row = document.createElement("div");
+    const name = displayFile(tab.path.split("/").pop());
+    const active = doc?.path === tab.path;
+    const label = document.createElement("button");
+    label.textContent = name;
+    label.title = tab.path;
+    if (active) label.setAttribute("aria-current", "page");
+    label.onclick = run(() => {
+      if (!active || opening) return openDocument(tab);
+    });
+    row.append(label);
+    function action(icon, title, fn) {
+      const button = document.createElement("button");
+      button.title = title;
+      button.setAttribute("aria-label", title + " " + tab.path);
+      const glyph = document.createElement("i");
+      glyph.dataset.lucide = icon;
+      button.append(glyph);
+      button.onclick = run(fn);
+      row.append(button);
+      return button;
+    }
+    function togglePin() {
+      menu.hidePopover();
+      if (opening) throw Error("请等待文档打开");
+      tab.pinned = !tab.pinned;
+      renderDocuments();
+    }
+    function showTabMenu(x, y) {
+      menu.hidePopover();
+      const option = menu.querySelector("button");
+      option.textContent = tab.pinned ? "取消固定" : "固定";
+      option.onclick = run(togglePin);
+      showMenu(menu, x, y);
+    }
+    label.setAttribute("aria-haspopup", "menu");
+    row.oncontextmenu = (e) => {
+      e.preventDefault();
+      showTabMenu(e.clientX, e.clientY);
+    };
+    label.onkeydown = (e) => {
+      if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+        e.preventDefault();
+        const box = label.getBoundingClientRect();
+        showTabMenu(box.left, box.bottom);
+      }
+    };
+    if (tab.pinned)
+      action("pin", "取消固定", togglePin).setAttribute("aria-pressed", "true");
+    action("x", "关闭", () => closeDocument(tab));
+    bar.append(row);
+  }
+  lucide.createIcons({ root: bar });
+  bar
+    .querySelector("[aria-current]")
+    ?.parentElement.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (!animate) return;
+  for (const row of bar.children) {
+    const left = previous.get(row.firstElementChild.title);
+    const dx = left === undefined ? 0 : left - row.getBoundingClientRect().left;
+    if (left !== undefined && Math.abs(dx) < 1) continue;
+    row.animate(
+      [
+        left === undefined
+          ? { opacity: 0, transform: "translateY(4px)" }
+          : { transform: "translateX(" + dx + "px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 200, easing: "cubic-bezier(.2,.8,.2,1)" },
+    );
+  }
+}
+
 function applyPathChange(item, path, result) {
   const g = grant;
   const moved = (p) =>
@@ -203,6 +385,7 @@ function applyPathChange(item, path, result) {
     doc.path = moved(doc.path);
     if (result.etag && inside(doc.path)) doc.etag = result.etag;
   }
+  for (const tab of documents) tab.path = moved(tab.path);
   parent = moved(parent);
   selected = moved(selected);
   for (const [folder, items] of [...tree]) {
@@ -353,6 +536,7 @@ function render() {
   }
   walk("", 0);
   icons();
+  renderDocuments();
   $("#crumb").textContent = doc
     ? displayFile(doc.path)
     : selected || "全部笔记";
@@ -392,6 +576,7 @@ async function lock() {
 async function choose(item) {
   await save();
   const p = item.path;
+  if (!item.dir) checkCapacity(p);
   if (item.encrypted && !inside(p)) {
     return modal(
       "解锁",
@@ -425,6 +610,7 @@ async function choose(item) {
       if (opening !== request) return;
       destroy(true);
       doc = { path: p, ...data };
+      rememberDocument(p);
       selected = p;
       parent = p.split("/").slice(0, -1).join("/");
       mount(request);
@@ -467,17 +653,20 @@ function showActions(item, button, x, y) {
       $("#" + action).click();
     });
   }
-  actions.showPopover();
-  actions.style.left =
-    Math.max(4, Math.min(x, innerWidth - actions.offsetWidth - 6)) + "px";
-  actions.style.top =
-    Math.max(4, Math.min(y, innerHeight - actions.offsetHeight - 6)) + "px";
+  showMenu(actions, x, y);
   button.classList.add("context-target");
   actions.ontoggle = () => {
     if (!actions.matches(":popover-open"))
       button.classList.remove("context-target");
   };
-  actions.querySelector("button:not([hidden])").focus({ preventScroll: true });
+}
+function showMenu(menu, x, y) {
+  menu.showPopover();
+  menu.style.left =
+    Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 6)) + "px";
+  menu.style.top =
+    Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 6)) + "px";
+  menu.querySelector("button:not([hidden])").focus({ preventScroll: true });
 }
 async function renameItem(item) {
   await save();
@@ -537,6 +726,7 @@ async function removeItem(item) {
       const result = await api("delete", { path, digest: info.digest });
       if (!auth) return;
       const removed = (p) => p === path || p?.startsWith(path + "/");
+      documents = documents.filter((tab) => !removed(tab.path));
       if (removed(doc?.path)) destroy();
       if (grant?.path === path) {
         clearPrivate();
@@ -574,6 +764,7 @@ function create(dir) {
           passwordFields),
     async (form) => {
       await save();
+      if (!dir && !form.encrypt) checkCapacity();
       const item = await api(
         dir ? "folders" : "files",
         {
@@ -616,6 +807,9 @@ async function encryptItem(path) {
         password: form.password,
         digest: info.digest,
       });
+      documents = documents.filter(
+        (tab) => tab.path !== path && !tab.path.startsWith(path + "/"),
+      );
       if (doc?.path === path || doc?.path.startsWith(path + "/")) destroy();
       selected = "";
       parent = path.split("/").slice(0, -1).join("/");
@@ -654,9 +848,15 @@ async function save() {
     return save();
   }
   if (!doc || !dirty) return;
-  if (doc.newline === "混合" && !confirm("混合换行将统一为 LF，继续保存？"))
-    throw Error("已取消保存");
   clearTimeout(timer);
+  if (doc.newline === "混合") {
+    const target = doc;
+    if (
+      !(await confirmAction("混合换行将统一为 LF，继续保存？")) ||
+      doc !== target
+    )
+      throw Error("已取消保存");
+  }
   const current = doc,
     version = rev,
     content = editor.getValue();
@@ -701,8 +901,10 @@ $("#merge").onclick = run(async () => {
   $("textarea").value = remote.content;
   $("[name=draft]").value = editor.getValue();
 });
-$("#discard").onclick = () => {
-  if (confirm("放弃本地修改并关闭文档？")) {
+$("#discard").onclick = async () => {
+  const target = doc;
+  if ((await confirmAction("放弃本地修改并关闭文档？")) && target === doc) {
+    documents = documents.filter((tab) => tab.path !== doc?.path);
     destroy();
     selected = parent;
     render();
@@ -774,7 +976,12 @@ async function upload(files, drop) {
       )
     )
       throw Error("仅支持 10 MiB 以内的 PNG、JPEG、WebP 图片");
-    if (priv && !confirm("图片将以明文发送到外部图床，继续？")) return null;
+    if (
+      priv &&
+      (!(await confirmAction("图片将以明文发送到外部图床，继续？")) ||
+        target !== doc)
+    )
+      return null;
     const mode = editor.getCurrentMode(),
       field = editor.vditor[mode].element;
     const point = insertionPoint(mode, field, drop),
@@ -999,7 +1206,12 @@ $("#root").onclick = () => {
 $("#filter").oninput = render;
 $("#refresh").onclick = run(refresh);
 $("#lock").onclick = run(async () => {
-  if (confirm("上锁 " + grant.path + " 及其全部内容？")) await lock();
+  const target = grant;
+  if (
+    (await confirmAction("上锁 " + target.path + " 及其全部内容？")) &&
+    grant === target
+  )
+    await lock();
 });
 $("#save").onclick = run(save);
 document
@@ -1016,6 +1228,7 @@ $("#logout").onclick = run(async () => {
 });
 channel.onmessage = ({ data }) => {
   if (data === null) reset();
+  else if (data?.pluginsChanged) notePlugins.refreshPrefs();
   else if (data?.uploadChanged && auth)
     run(async () => applyUpload(await api("settings", {})))();
   else if (data === grant?.path) clearPrivate();
@@ -1055,6 +1268,7 @@ document.onvisibilitychange = async () => {
   if (!document.hidden && auth) {
     try {
       applyUpload(await api("session"));
+      notePlugins.refreshPrefs();
       if (grant) {
         if (Date.now() >= grant.until) clearPrivate();
         else await api("check", {});
@@ -1067,6 +1281,8 @@ document.onvisibilitychange = async () => {
 };
 async function start(info) {
   auth = info;
+  await run(notePlugins.loadPrefs)();
+  if (auth !== info) return;
   hide("#login");
   hide("main", false);
   $("main").classList.toggle("closed", mobile());
@@ -1194,8 +1410,14 @@ $("#share").onclick = run(async () => {
     feedback.textContent = "";
     configure();
   };
-  $("#share-revoke").onclick = () => {
-    if (confirm("取消分享后，原链接将无法再读取此文档。确定取消？"))
+  $("#share-revoke").onclick = async () => {
+    if (
+      (await confirmAction(
+        "取消分享后，原链接将无法再读取此文档。确定取消？",
+      )) &&
+      shareDialog.open &&
+      target === doc
+    )
       update("revoke");
   };
   $("#share-form").onsubmit = (e) => {
@@ -1317,7 +1539,10 @@ $("#host-file").onchange = () => {
   if ($("#host-file").checked) $("#host-token").value = "";
 };
 $("#settings").onclick = run(async () => {
-  const info = await api("settings", {});
+  const [info] = await Promise.all([
+    api("settings", {}),
+    notePlugins.loadPrefs(),
+  ]);
   if (!auth || preferences.open) return;
   original = info;
   applyUpload(info);
@@ -1350,7 +1575,7 @@ preferences.onclose = () => {
   message.textContent = "";
 };
 function busySettings(state) {
-  for (const b of settingsForm.querySelectorAll("button,input,select"))
+  for (const b of settingsForm.querySelectorAll("button,input,select,textarea"))
     b.disabled = state;
   if (!state) $("#host-token").disabled = $("#host-file").checked;
 }
@@ -1367,9 +1592,9 @@ $("#host-test").onclick = async () => {
     return;
   }
   if (
-    !confirm(
+    !(await confirmAction(
       "将向当前图床上传一张 16 × 16 的测试图，图片会保留在图床中。继续？",
-    )
+    ))
   )
     return;
   busySettings(true);
@@ -1385,15 +1610,21 @@ $("#host-test").onclick = async () => {
 };
 settingsForm.addEventListener(
   "invalid",
-  (e) => panel(e.target.closest("section").id),
+  (e) => {
+    panel(e.target.closest("section").id);
+    const details = e.target.closest("details");
+    if (details) details.open = true;
+  },
   true,
 );
 settingsForm.onsubmit = async (e) => {
   e.preventDefault();
+  if (!notePlugins.validateSettings()) return;
   const next = hostFields();
   let refreshImages = false;
   busySettings(true);
   try {
+    await notePlugins.save();
     if (JSON.stringify(next) !== initialHost) {
       message.textContent = "正在保存图床设置…";
       const info = await api("settings/save", next);
@@ -1410,7 +1641,6 @@ settingsForm.onsubmit = async (e) => {
       defaultOutline = $("#pref-outline").checked;
       if (ready) setOutline(defaultOutline);
     }
-    notePlugins.save();
     showExtension = $("#pref-extension").checked;
     render();
     saveDelay = Number($("#pref-delay").value);

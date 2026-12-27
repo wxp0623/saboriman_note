@@ -49,7 +49,8 @@ if (process.argv[2] === "hash-password") {
 }
 if (!env.NOTES_ROOT && !fs.existsSync("notes"))
   fs.mkdirSync("notes", { mode: 0o700 });
-const { operate, check, recover, readShare } = await import("./storage.mjs");
+const { operate, check, recover, readShare, pluginSettings } =
+  await import("./storage.mjs");
 const secret = fs.readFileSync(hashFile, "utf8").trim();
 check(/^\$argon2id\$v=19\$m=65536,t=3,p=1\$[\w+/]+\$[\w+/]+$/.test(secret));
 const allowedOrigins = new Set(origins);
@@ -171,6 +172,8 @@ async function api(req, res, op, q, file) {
   if (op !== "login") {
     check(s, 401, "请重新登录");
     check(s.csrf === req.headers["x-csrf-token"], 403);
+    // 后台同步不能延长空闲会话。
+    if (op === "plugins") return pluginSettings(q.version);
     s.until = Math.min(s.end, Date.now() + 1800000);
   }
   const rate = req.socket.remoteAddress + op;
@@ -203,6 +206,10 @@ async function api(req, res, op, q, file) {
     sessions.delete(sid);
     cookie("", "; Max-Age=0");
     return {};
+  }
+  if (op === "plugins/save") {
+    check(q.prefs !== undefined);
+    return pluginSettings(q.version, q.prefs);
   }
   if (op === "settings") return settings();
   if (op === "settings/save") return updateSettings(q, secret);
