@@ -189,6 +189,105 @@ function reset() {
 function displayFile(path) {
   return showExtension ? path : path.replace(/\.(md|markdown)$/i, "");
 }
+function applyPathChange(item, path, result) {
+  const g = grant;
+  const moved = (p) =>
+    p === path || p.startsWith(path + "/")
+      ? result.path + p.slice(path.length)
+      : p;
+  if (g) {
+    g.path = moved(g.path);
+    if (result.etag) g.etag = result.etag;
+  }
+  if (doc) {
+    doc.path = moved(doc.path);
+    if (result.etag && inside(doc.path)) doc.etag = result.etag;
+  }
+  parent = moved(parent);
+  selected = moved(selected);
+  for (const [folder, items] of [...tree]) {
+    const next = moved(folder);
+    if (next !== folder) tree.delete(folder);
+    for (const entry of items) {
+      if (entry.path === path) entry.name = result.path.split("/").pop();
+      entry.path = moved(entry.path);
+    }
+    if (items.includes(item))
+      items.sort(
+        (a, b) =>
+          Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, "zh"),
+      );
+    tree.set(next, items);
+  }
+}
+let draggedItem;
+function dropTarget(button, target, locked = false) {
+  function accepts(item) {
+    if (!item || locked) return false;
+    const { path } = item;
+    const inArchive = !!inside(path) && path !== grant.path;
+    return (
+      inArchive === !!inside(target) &&
+      target !== path &&
+      !target.startsWith(path + "/") &&
+      path.split("/").slice(0, -1).join("/") !== target
+    );
+  }
+  button.ondragover = (e) => {
+    if (!accepts(draggedItem)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    button.classList.add("drop-target");
+  };
+  button.ondragleave = (e) => {
+    if (!button.contains(e.relatedTarget))
+      button.classList.remove("drop-target");
+  };
+  button.ondrop = run(async (e) => {
+    const item = draggedItem;
+    if (!item) return;
+    e.preventDefault();
+    button.classList.remove("drop-target");
+    draggedItem = null;
+    const path = item.path,
+      source = path.split("/").slice(0, -1).join("/"),
+      g = grant;
+    if (!accepts(item)) return;
+    await save();
+    if (
+      opening ||
+      dirty ||
+      pending ||
+      g !== grant ||
+      !tree.get(source)?.includes(item)
+    )
+      throw Error("状态已变化，请重新拖动");
+    const result = await api(
+      "rename",
+      {
+        path,
+        name: item.name,
+        parent: target,
+        dir: item.dir,
+        encrypted: !!inside(path),
+      },
+      inside(path) ? g.etag : null,
+    );
+    if (!auth || grant !== g) return;
+    if (!item.dir && selected === path) parent = target;
+    if (tree.has(source))
+      tree.set(
+        source,
+        tree.get(source).filter((i) => i.path !== path),
+      );
+    applyPathChange(item, path, result);
+    render();
+    await load(target);
+    render();
+    tell("已移动到 " + (target || "全部笔记"));
+  });
+}
+dropTarget($("#root"), "");
 function render() {
   const nav = $("nav"),
     filter = $("#filter").value.toLowerCase();
@@ -221,6 +320,19 @@ function render() {
         b.classList.toggle("selected", item.path === selected);
         b.onclick = run(() => choose(item));
         if (!item.conflict) {
+          if (item.dir) dropTarget(b, item.path, item.encrypted && !unlocked);
+          if (!item.encrypted || unlocked) {
+            b.draggable = true;
+            b.ondragstart = (e) => {
+              draggedItem = item;
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("application/x-note", "move");
+            };
+            b.ondragend = () => {
+              draggedItem = null;
+              $(".drop-target")?.classList.remove("drop-target");
+            };
+          }
           b.setAttribute("aria-haspopup", "menu");
           b.oncontextmenu = (e) => {
             e.preventDefault();
@@ -391,35 +503,7 @@ async function renameItem(item) {
         encrypted ? g.etag : null,
       );
       if (!auth || g !== grant) return;
-      const moved = (p) =>
-        p === path || p.startsWith(path + "/")
-          ? result.path + p.slice(path.length)
-          : p;
-      if (g) {
-        g.path = moved(g.path);
-        if (result.etag) g.etag = result.etag;
-      }
-      if (doc) {
-        doc.path = moved(doc.path);
-        if (result.etag && inside(doc.path)) doc.etag = result.etag;
-      }
-      parent = moved(parent);
-      selected = moved(selected);
-      for (const [folder, items] of [...tree]) {
-        const next = moved(folder);
-        if (next !== folder) tree.delete(folder);
-        for (const entry of items) {
-          if (entry.path === path) entry.name = result.path.split("/").pop();
-          entry.path = moved(entry.path);
-        }
-        if (items.includes(item))
-          items.sort(
-            (a, b) =>
-              Number(b.dir) - Number(a.dir) ||
-              a.name.localeCompare(b.name, "zh"),
-          );
-        tree.set(next, items);
-      }
+      applyPathChange(item, path, result);
       render();
       tell("已重命名为 " + result.path);
     },

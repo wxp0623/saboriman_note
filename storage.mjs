@@ -541,7 +541,41 @@ export async function operate(op, q, session, token, tag) {
     const name = q.name.normalize();
     validate(name);
     check(dir || md.test(name), 400, "文档扩展名必须是 .md 或 .markdown");
-    const target = join(p.split("/").slice(0, -1).join("/"), name);
+    let destination = path.dirname(f);
+    const parent = q.parent ?? p.split("/").slice(0, -1).join("/");
+    if (q.parent !== undefined) {
+      check(typeof q.parent === "string");
+      check(
+        !dir || (parent !== p && !parent.startsWith(p + "/")),
+        409,
+        "不能移入自身或子目录",
+      );
+      if (parent) validate(parent);
+      if (key) {
+        check(
+          parent === vault ||
+            (parent.startsWith(vault + "/") &&
+              map.get(parent.slice(vault.length + 1)) === null),
+          409,
+          "只能在同一加密目录内移动",
+        );
+      } else {
+        destination = root;
+        let prefix = "";
+        for (const part of parent ? parent.split("/") : []) {
+          const folder = list(destination, prefix).find((i) => i.name === part);
+          check(
+            folder?.dir && !folder.conflict && !folder.encrypted,
+            409,
+            "目标目录不可用",
+          );
+          destination = path.join(destination, part);
+          prefix = folder.path;
+        }
+      }
+    }
+    const target = join(parent, name);
+    validate(target);
     if (vault) match(tag, etag);
     if (target === p) return { path: p, etag };
     const conflict = "已有同名文件或文件夹";
@@ -560,12 +594,27 @@ export async function operate(op, q, session, token, tag) {
       const sealed = await seal(await pack(renamed), pass);
       return { path: target, etag: write(f, sealed, etag) };
     }
+    if (dir && target.split("/").length > p.split("/").length) {
+      if (vault) {
+        for (const relative of map.keys()) validate(join(target, relative));
+      } else {
+        function checkDepth(folder, before, after) {
+          for (const entry of list(folder, before)) {
+            const next = join(after, entry.name);
+            validate(next);
+            if (entry.dir && !entry.encrypted)
+              checkDepth(path.join(folder, entry.name), entry.path, next);
+          }
+        }
+        checkDepth(f, p, target);
+      }
+    }
     const suffix = vault ? (dir ? ".tar.age" : ".age") : "";
     check(Buffer.byteLength(name + suffix) <= 255, 400, "名称过长");
-    const dest = path.join(path.dirname(f), name + suffix);
+    const dest = path.join(destination, name + suffix);
     const original = stat(f);
     for (const ext of ["", ".age", ".tar.age"]) {
-      const candidate = path.join(path.dirname(f), name + ext);
+      const candidate = path.join(destination, name + ext);
       const found = fs.lstatSync(candidate, { throwIfNoEntry: false });
       // Case-only changes can resolve to the original on case-insensitive volumes.
       check(
@@ -602,6 +651,7 @@ export async function operate(op, q, session, token, tag) {
       throw err;
     }
     sync(path.dirname(f));
+    if (destination !== path.dirname(f)) sync(destination);
     const active = session.keys.get(token);
     if (active && (active.path === p || active.path.startsWith(p + "/")))
       active.path = target + active.path.slice(p.length);

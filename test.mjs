@@ -193,6 +193,7 @@ test("重命名加密目录和内部项目", async () => {
     "rename",
     {
       path: "保险箱/归档/笔记.md",
+      parent: "保险箱",
       name: "记录.md",
       dir: false,
       encrypted: true,
@@ -409,6 +410,7 @@ test(
       );
       await page.dblclick("#splitter");
       assert.equal((await page.locator("aside").boundingBox()).width, 266);
+      fs.mkdirSync(root + "/拖拽目标");
       fs.mkdirSync(root + "/临时目录");
       fs.writeFileSync(root + "/临时目录/删除.md", "test");
       await page.click("#refresh");
@@ -553,6 +555,18 @@ test(
       await page.waitForSelector("#tool-results button");
       assert.match(await page.innerText("#tool-results"), /删除.md/);
       await page.keyboard.press("Escape");
+      await page.dragAndDrop('nav [title="临时目录/删除.md"]', "#root");
+      await page.waitForSelector('nav [title="删除.md"]');
+      await page.dragAndDrop('nav [title="删除.md"]', 'nav [title="临时目录"]');
+      await page.waitForSelector('nav [title="临时目录/删除.md"]');
+      await page.dragAndDrop(
+        'nav [title="临时目录"]',
+        'nav [title="拖拽目标"]',
+      );
+      await page.waitForSelector('nav [title="拖拽目标/临时目录/删除.md"]');
+      assert.equal(await page.innerText("#crumb"), "拖拽目标/临时目录/删除.md");
+      await page.dragAndDrop('nav [title="拖拽目标/临时目录"]', "#root");
+      await page.waitForSelector('nav [title="临时目录/删除.md"]');
       for (const [old, name, newPath] of [
         ["临时目录/删除.md", "改名", "临时目录/改名.md"],
         ["临时目录", "改名目录", "改名目录/改名.md"],
@@ -1428,4 +1442,50 @@ test("PicHost 转码、凭据和返回域名校验", async () => {
     assert(checked);
     assert(restarted.hosts.includes(new URL(image.url).host));
   }
+});
+test("移动笔记到子目录和根目录，拒绝覆盖与越界", async () => {
+  fs.mkdirSync(root + "/移动/子目录", { recursive: true });
+  fs.writeFileSync(root + "/移动.md", "原文");
+  const req = {
+    path: "移动.md",
+    name: "移动.md",
+    dir: false,
+    encrypted: false,
+  };
+  for (const parent of ["..", "不存在", "移动.md"])
+    await assert.rejects(operate("rename", { ...req, parent }, s));
+  const { path } = await operate(
+    "rename",
+    { ...req, parent: "移动/子目录" },
+    s,
+  );
+  assert.equal(path, "移动/子目录/移动.md");
+  assert(!fs.existsSync(root + "/移动.md"));
+  fs.writeFileSync(root + "/移动.md", "同名");
+  const back = { ...req, path, parent: "" };
+  await assert.rejects(operate("rename", back, s), { status: 409 });
+  assert.equal(fs.readFileSync(root + "/移动.md", "utf8"), "同名");
+  fs.unlinkSync(root + "/移动.md");
+  await operate("rename", back, s);
+  assert.equal(fs.readFileSync(root + "/移动.md", "utf8"), "原文");
+});
+test("移动文件夹保留子树，拒绝循环和同名覆盖", async () => {
+  fs.mkdirSync(root + "/来源/子目录", { recursive: true });
+  fs.mkdirSync(root + "/目标/来源", { recursive: true });
+  fs.mkdirSync(root + "/目标/收纳");
+  fs.writeFileSync(root + "/来源/子目录/记录.md", "正文");
+  const req = { path: "来源", name: "来源", dir: true, encrypted: false };
+  for (const parent of ["来源", "来源/子目录", "目标"])
+    await assert.rejects(operate("rename", { ...req, parent }, s), {
+      status: 409,
+    });
+  const { path } = await operate("rename", { ...req, parent: "目标/收纳" }, s);
+  assert.equal(path, "目标/收纳/来源");
+  assert(!fs.existsSync(root + "/来源"));
+  assert.equal(
+    (await operate("read", { path: path + "/子目录/记录.md" }, s)).content,
+    "正文",
+  );
+  await operate("rename", { ...req, path, parent: "" }, s);
+  assert(fs.existsSync(root + "/来源/子目录/记录.md"));
 });
