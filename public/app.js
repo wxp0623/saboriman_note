@@ -9,6 +9,7 @@ let auth,
   editor,
   selected = "",
   parent = "",
+  rootPath = "",
   dirty = false,
   rev = 0,
   pending,
@@ -102,6 +103,7 @@ function confirmAction(text) {
 function modal(title, text, fields = "", submit) {
   const dialog = $("dialog");
   $("#modal").classList.remove("deleting");
+  $("#modal .primary").disabled = false;
   $("#modal .primary").textContent = "确定";
   $("#modal h2").textContent = title;
   $("#modal p").textContent = text;
@@ -209,8 +211,10 @@ function clearPrivate() {
   if (inside(doc?.path || "")) destroy();
   for (const k of tree.keys()) if (inside(k)) tree.delete(k);
   documents = documents.filter((tab) => !inside(tab.path));
+  if (inside(rootPath)) setRoot("");
   grant = null;
-  selected = parent = "";
+  selected = "";
+  parent = rootPath;
   $("#filter").value = "";
   render();
   if (!doc) status("已锁定");
@@ -226,6 +230,7 @@ function reset() {
   grant = null;
   destroy();
   tree.clear();
+  rootPath = "";
   $("dialog").close();
   selected = parent = "";
   render();
@@ -470,7 +475,94 @@ function dropTarget(button, target, locked = false) {
     tell("已移动到 " + (target || "全部笔记"));
   });
 }
-dropTarget($("#root"), "");
+// 顶级目录只限定侧栏和全文搜索范围，文件、链接与分享仍使用挂载目录内的完整路径。
+const rootKey = "saboriman.root";
+function withinRoot(path) {
+  return !rootPath || path === rootPath || path.startsWith(rootPath + "/");
+}
+function setRoot(path) {
+  rootPath = parent = path;
+  selected = "";
+  $("#filter").value = "";
+  try {
+    if (path && !inside(path)) localStorage.setItem(rootKey, path);
+    else localStorage.removeItem(rootKey);
+  } catch {}
+}
+async function switchRoot(path) {
+  if (opening || uploading) throw Error("请等待文档打开或上传完成");
+  await save();
+  const session = auth,
+    g = grant;
+  const result = await api("tree", { path });
+  if (!auth || session !== auth || g !== grant || dirty || pending || opening)
+    throw Error("状态已变化，请重新选择目录");
+  if (grant && !inside(path)) await lock();
+  if (!auth || session !== auth) return;
+  const allNotes = tree.get("");
+  tree.clear();
+  if (inside(path)) {
+    grant.etag = result.etag;
+    if (allNotes) tree.set("", allNotes);
+  }
+  tree.set(path, result.items);
+  setRoot(path);
+  render();
+}
+$("#switch-root").onclick = () => {
+  let current = rootPath;
+  modal("切换顶级目录", "", '<div id="root-picker"></div>', () =>
+    switchRoot(current),
+  );
+  const picker = $("#root-picker");
+  const submit = $("#modal .primary");
+  submit.textContent = "使用此目录";
+  let request = 0;
+  async function browse(path) {
+    const id = ++request;
+    submit.disabled = true;
+    $("#modal small").textContent = "";
+    try {
+      const { items } = await api("tree", { path });
+      if (id !== request || !picker.isConnected) return;
+      current = path;
+      $("#modal p").textContent = path
+        ? "全部笔记 / " + path.split("/").join(" / ")
+        : "全部笔记";
+      picker.replaceChildren();
+      function option(icon, name, target, disabled = false) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.disabled = disabled;
+        b.append(lucide.createElement(lucide.icons[icon]), name);
+        b.onclick = () => browse(target);
+        picker.append(b);
+      }
+      if (path) {
+        option("Library", "全部笔记", "");
+        option("ArrowUp", "上一级", path.split("/").slice(0, -1).join("/"));
+      }
+      const folders = items.filter((item) => item.dir && !item.conflict);
+      for (const folder of folders) {
+        const locked = folder.encrypted && !inside(folder.path);
+        option(
+          locked ? "Lock" : "Folder",
+          folder.name + (locked ? "（请先解锁）" : ""),
+          folder.path,
+          locked,
+        );
+      }
+      if (!folders.length) picker.append("没有子目录");
+      picker.scrollTop = 0;
+      submit.disabled = false;
+    } catch (err) {
+      if (id !== request || !picker.isConnected) return;
+      if (path && [404, 409, 423].includes(err.code)) return browse("");
+      $("#modal small").textContent = err.message;
+    }
+  }
+  browse(current);
+};
 function render() {
   const nav = $("nav"),
     filter = $("#filter").value.toLowerCase();
@@ -534,12 +626,15 @@ function render() {
       if (expanded) walk(item.path, depth + 1);
     }
   }
-  walk("", 0);
+  $("#root span").textContent = rootPath.split("/").pop() || "全部笔记";
+  $("#root").title = rootPath || "全部笔记";
+  dropTarget($("#root"), rootPath);
+  walk(rootPath, 0);
   icons();
   renderDocuments();
   $("#crumb").textContent = doc
     ? displayFile(doc.path)
-    : selected || "全部笔记";
+    : selected || rootPath || "全部笔记";
   hide("#lock", !grant);
   hide("#protect", !selected || !!inside(selected));
   $("#protect").title = "加密 " + selected;
@@ -558,8 +653,17 @@ async function load(path) {
 async function refresh() {
   tree.clear();
   await load("");
-  let p = "";
-  for (const n of parent.split("/").filter(Boolean)) {
+  if (rootPath) {
+    try {
+      await load(rootPath);
+    } catch (err) {
+      if (![404, 409, 423].includes(err.code)) throw err;
+      setRoot("");
+      tell("原顶级目录不可用，已返回全部笔记");
+    }
+  }
+  let p = rootPath;
+  for (const n of parent.slice(rootPath.length).split("/").filter(Boolean)) {
     p = p ? p + "/" + n : n;
     await load(p);
   }
@@ -612,7 +716,7 @@ async function choose(item) {
       doc = { path: p, ...data };
       rememberDocument(p);
       selected = p;
-      parent = p.split("/").slice(0, -1).join("/");
+      parent = withinRoot(p) ? p.split("/").slice(0, -1).join("/") : rootPath;
       mount(request);
     } catch (error) {
       if (opening !== request) return;
@@ -629,6 +733,7 @@ function showActions(item, button, x, y) {
   const locked = item.encrypted && !inside(item.path);
   const privateItem = item.encrypted || inside(item.path);
   const allowed = {
+    root: item.dir && !locked,
     backlinks: !privateItem && !item.dir && notePlugins.enabled("links"),
     unlock: locked,
     rename: !locked,
@@ -643,6 +748,7 @@ function showActions(item, button, x, y) {
     option.onclick = run(async () => {
       actions.hidePopover();
       if (!allowed[action]) return;
+      if (action === "root") return switchRoot(item.path);
       if (action === "backlinks") return notePlugins.backlinks(item.path);
       if (action === "unlock") return choose(item);
       if (action === "rename") return renameItem(item);
@@ -812,7 +918,9 @@ async function encryptItem(path) {
       );
       if (doc?.path === path || doc?.path.startsWith(path + "/")) destroy();
       selected = "";
-      parent = path.split("/").slice(0, -1).join("/");
+      parent = withinRoot(path)
+        ? path.split("/").slice(0, -1).join("/")
+        : rootPath;
       await refresh();
     },
   );
@@ -1074,6 +1182,7 @@ function mount(request) {
       "link",
       "upload",
       "table",
+      "|",
       ...notePlugins.toolbar(),
       "|",
       "undo",
@@ -1200,7 +1309,8 @@ $("article").addEventListener("pointerdown", (e) => {
   if (mobile() && !e.target.closest("#menu")) $("main").classList.add("closed");
 });
 $("#root").onclick = () => {
-  selected = parent = "";
+  selected = "";
+  parent = rootPath;
   render();
 };
 $("#filter").oninput = render;
@@ -1281,6 +1391,9 @@ document.onvisibilitychange = async () => {
 };
 async function start(info) {
   auth = info;
+  try {
+    rootPath = parent = localStorage.getItem(rootKey) || "";
+  } catch {}
   await run(notePlugins.loadPrefs)();
   if (auth !== info) return;
   hide("#login");
@@ -1524,7 +1637,36 @@ function hostFields() {
     token: $("#host-token").value.trim(),
   };
 }
+const passwordForm = $("#password-panel");
+function clearPasswordForm() {
+  passwordForm.reset();
+  $("#password-panel small").textContent = "";
+}
+passwordForm.onsubmit = async (event) => {
+  event.preventDefault();
+  const password = $("#current-password").value;
+  const next = $("#new-password").value;
+  const feedback = $("#password-panel small");
+  if (Array.from(next).length < 8 || next !== $("#repeat-password").value) {
+    feedback.textContent = "新密码至少 8 位，两次输入需一致";
+    return;
+  }
+  busySettings(true);
+  feedback.textContent = "正在修改登录密码…";
+  try {
+    await api("settings/password", { password, next });
+    clearPasswordForm();
+    feedback.textContent = "登录密码已修改，其他会话需重新登录。";
+  } catch (err) {
+    feedback.textContent = err.message;
+  } finally {
+    busySettings(false);
+  }
+};
 function panel(id) {
+  hide("#settings-form > .actions", id === "password-panel");
+  hide("#settings-message", id === "password-panel");
+  if (id !== "password-panel") clearPasswordForm();
   for (const tab of preferences.querySelectorAll("[data-panel]")) {
     const current = tab.dataset.panel === id;
     tab.setAttribute("aria-pressed", String(current));
@@ -1571,11 +1713,12 @@ $("#settings").onclick = run(async () => {
 $("#settings-close").onclick = $("#settings-cancel").onclick = () =>
   preferences.close();
 preferences.onclose = () => {
+  clearPasswordForm();
   $("#host-token").value = "";
   message.textContent = "";
 };
 function busySettings(state) {
-  for (const b of settingsForm.querySelectorAll("button,input,select,textarea"))
+  for (const b of preferences.querySelectorAll("button,input,select,textarea"))
     b.disabled = state;
   if (!state) $("#host-token").disabled = $("#host-file").checked;
 }

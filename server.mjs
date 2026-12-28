@@ -16,6 +16,13 @@ if (process.argv[2] === "healthcheck")
   process.exit(
     (await fetch("http://127.0.0.1:" + port + "/health")).ok ? 0 : 1,
   );
+const hashLogin = (password) =>
+  hash(password, {
+    memoryCost: 65536,
+    timeCost: 3,
+    parallelism: 1,
+    algorithm: 2,
+  });
 if (process.argv[2] === "hash-password") {
   if (hashFile === "secrets/login_hash" && !fs.existsSync("secrets"))
     fs.mkdirSync("secrets", { mode: 0o700 });
@@ -37,19 +44,14 @@ if (process.argv[2] === "hash-password") {
   rl.close();
   fs.writeFileSync(
     process.argv[3] === "--output" ? process.argv[4] : hashFile,
-    await hash(pw, {
-      memoryCost: 65536,
-      timeCost: 3,
-      parallelism: 1,
-      algorithm: 2,
-    }),
+    await hashLogin(pw),
     { flag: "wx", mode: 0o600 },
   );
   process.exit(0);
 }
 if (!env.NOTES_ROOT && !fs.existsSync("notes"))
   fs.mkdirSync("notes", { mode: 0o700 });
-const { operate, check, recover, readShare, pluginSettings } =
+const { operate, check, recover, readShare, pluginSettings, loginSettings } =
   await import("./storage.mjs");
 const secret = fs.readFileSync(hashFile, "utf8").trim();
 check(/^\$argon2id\$v=19\$m=65536,t=3,p=1\$[\w+/]+\$[\w+/]+$/.test(secret));
@@ -80,6 +82,7 @@ check(
   "请检查 PUBLIC_ORIGIN",
 );
 recover();
+let loginHash = await loginSettings(secret);
 const { hosts, settings, initSettings, updateSettings, testUpload, sendImage } =
   await import("./images.mjs");
 await initSettings(secret);
@@ -177,7 +180,7 @@ async function api(req, res, op, q, file) {
     s.until = Math.min(s.end, Date.now() + 1800000);
   }
   const rate = req.socket.remoteAddress + op;
-  if (["login", "unlock"].includes(op)) {
+  if (["login", "unlock", "settings/password"].includes(op)) {
     const a = attempts.get(rate) || { count: 0, end: Date.now() + 300000 };
     if (a.count >= 5) {
       res.setHeader("Retry-After", "300");
@@ -187,8 +190,25 @@ async function api(req, res, op, q, file) {
     attempts.set(rate, a);
     check(typeof q.password === "string" && q.password.length <= 1024);
   }
+  if (op === "settings/password") {
+    check(
+      typeof q.next === "string" &&
+        Array.from(q.next).length >= 8 &&
+        q.next.length <= 1024,
+      400,
+      "新密码至少 8 位",
+    );
+    check(q.next !== q.password, 400, "新密码不能与当前密码相同");
+    check(await verify(loginHash, q.password), 403, "当前密码错误");
+    const next = await hashLogin(q.next);
+    await loginSettings(secret, next);
+    loginHash = next;
+    for (const key of sessions.keys()) if (key !== sid) sessions.delete(key);
+    attempts.delete(rate);
+    return {};
+  }
   if (op === "login") {
-    check(await verify(secret, q.password), 401, "站点密码错误");
+    check(await verify(loginHash, q.password), 401, "站点密码错误");
     const key = id(),
       session = {
         csrf: id(),
@@ -272,7 +292,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-src https://www.youtube-nocookie.com/embed/; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; img-src 'self' blob: data: " +
+    "default-src 'none'; manifest-src 'self'; worker-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-src https://www.youtube-nocookie.com/embed/; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; img-src 'self' blob: data: " +
       hosts.map((h) => "https://" + h).join(" "),
   );
   try {
@@ -323,6 +343,12 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify(result));
     }
     const assets = {
+      "/manifest.webmanifest": "public/manifest.webmanifest",
+      "/icon.svg": "public/icon.svg",
+      "/icon-192.png": "public/icon-192.png",
+      "/icon-512.png": "public/icon-512.png",
+      "/sw.js": "public/sw.js",
+      "/install.js": "public/install.js",
       "/print.css": "public/print.css",
       "/print.js": "public/print.js",
       "/": "public/index.html",
@@ -348,6 +374,8 @@ const server = http.createServer(async (req, res) => {
         ".html": "text/html; charset=utf-8",
         ".css": "text/css",
         ".js": "text/javascript",
+        ".webmanifest": "application/manifest+json",
+        ".png": "image/png",
         ".svg": "image/svg+xml",
         ".woff2": "font/woff2",
       }[path.extname(f)] || "application/octet-stream",

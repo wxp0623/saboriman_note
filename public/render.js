@@ -14,11 +14,13 @@ function normalizePicHostImages(markdown) {
       }
       if (fence || /^(?: {4}|\t)/.test(line)) return line;
       return line.replace(
-        /(\x60+).*?\1|(!\[[^\]\n]*\])\\\(https\\?:\/\/pichost\.saboriman-note\.com\/([^\s()<>\\]+)\\?\)/gi,
-        (match, code, label, path) =>
-          code
-            ? match
-            : label + "(https://pichost.saboriman-note.com/" + path + ")",
+        /(\x60+).*?\1|(!\[[^\]\n]*\])\\\(https\\?:\/\/([a-z0-9.-]+)\/([^\s()<>\\]+)\\?\)/gi,
+        (match, code, label, host, path) => {
+          if (code) return match;
+          const origin = "https://" + host.toLowerCase();
+          if (!imageHosts.includes(origin)) return match;
+          return label + "(" + origin + "/" + path + ")";
+        },
       );
     })
     .join("\n");

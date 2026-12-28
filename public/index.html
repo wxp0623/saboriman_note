@@ -3,7 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <link rel="icon" href="data:," />
+    <link rel="icon" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#26634f" />
+    <script defer src="/install.js"></script>
     <script
       defer
       id="vditorIconScript"
@@ -64,7 +68,10 @@
       <aside>
         <header>
           <b class="logo"><i data-lucide="notebook-pen"></i>saboriman</b
-          ><button id="refresh" title="刷新目录">
+          ><button id="install" title="安装应用" aria-label="安装应用" hidden>
+            <i data-lucide="monitor-down"></i>
+          </button>
+          <button id="refresh" title="刷新目录">
             <i data-lucide="refresh-cw"></i>
           </button>
         </header>
@@ -85,7 +92,18 @@
             <i data-lucide="file-search"></i>
           </button>
         </div>
-        <button id="root"><i data-lucide="library"></i>全部笔记</button>
+        <div class="root-bar">
+          <button id="root">
+            <i data-lucide="library"></i><span>全部笔记</span>
+          </button>
+          <button
+            id="switch-root"
+            title="切换顶级目录"
+            aria-label="切换顶级目录"
+          >
+            <i data-lucide="folder-symlink"></i>
+          </button>
+        </div>
         <nav></nav>
         <footer>
           <label class="appearance"
@@ -166,6 +184,9 @@
       <button role="menuitem"></button>
     </div>
     <div id="file-actions" popover role="menu" aria-label="文件操作">
+      <button role="menuitem" data-action="root">
+        <i data-lucide="folder-symlink"></i>设为顶级目录
+      </button>
       <button role="menuitem" data-action="unlock">
         <i data-lucide="lock-open"></i>解锁</button
       ><button role="menuitem" data-action="rename">
@@ -247,6 +268,13 @@
           </button>
           <button type="button" data-panel="plugin-panel" aria-pressed="false">
             <i data-lucide="puzzle"></i>插件管理
+          </button>
+          <button
+            type="button"
+            data-panel="password-panel"
+            aria-pressed="false"
+          >
+            <i data-lucide="key-round"></i>登录密码
           </button>
         </div>
         <section id="host-panel">
@@ -346,6 +374,43 @@
           <button type="button" id="settings-cancel">取消</button
           ><button class="primary">保存设置</button>
         </div>
+      </form>
+      <form id="password-panel" hidden>
+        <section>
+          <label
+            >当前密码<input
+              class="field"
+              type="password"
+              id="current-password"
+              autocomplete="current-password"
+              required
+              maxlength="1024"
+          /></label>
+          <label
+            >新密码<input
+              class="field"
+              type="password"
+              id="new-password"
+              autocomplete="new-password"
+              placeholder="至少 8 位"
+              required
+              maxlength="1024"
+          /></label>
+          <label
+            >确认新密码<input
+              class="field"
+              type="password"
+              id="repeat-password"
+              autocomplete="new-password"
+              required
+              maxlength="1024"
+          /></label>
+          <p>
+            修改全站共享登录密码后，其他会话需重新登录。笔记和分享的独立密码保持不变。请先保存其他设备上的修改。
+          </p>
+        </section>
+        <small role="status"></small>
+        <div class="actions"><button class="primary">修改登录密码</button></div>
       </form>
     </dialog>
     <div popover id="tool-popup"></div>

@@ -162,3 +162,17 @@ vite.config.ts.timestamp-*
 /notes/
 /secrets/
 /test-data*/
+
+# 本地运行和测试产物
+/test-origin-*/
+/.vditor-internal/
+**/.vditor-internal/
+*.age
+*.pem
+*.key
+*.p12
+**/login_hash
+**/pichost_token
+compose.override.y*ml
+*.tar.gz
+.DS_Store

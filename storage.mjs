@@ -304,6 +304,19 @@ export function recover() {
 }
 // Only the serialized server request queue accesses this index. Public
 // requests never supply the filesystem path, session, or unlock handle.
+// 保留只读的初始密钥供图床使用，单独持久化更新后的登录哈希。
+const loginFile = path.join(internal, "login-settings.age");
+export async function loginSettings(secret, next) {
+  check(stat(internal).isDirectory());
+  const existing = fs.existsSync(loginFile) ? raw(loginFile, 65536) : null;
+  if (next === undefined)
+    return existing
+      ? (await open(existing, secret, false)).toString("utf8")
+      : secret;
+  const encrypted = await seal(Buffer.from(next), secret);
+  check(stat(internal).isDirectory());
+  write(loginFile, encrypted, existing && hash(existing));
+}
 const settingsFile = path.join(internal, "upload-settings.age");
 export async function uploadSettings(password, value) {
   check(stat(internal).isDirectory());
@@ -470,7 +483,7 @@ async function manageShare(op, q) {
   return describe(next);
 }
 // Only walk visible, unencrypted notes. Do not build a persistent plaintext index.
-function searchNotes(q) {
+function searchNotes(q, folder, scope) {
   check(typeof q.query === "string" && q.query.length <= 512);
   const needle = q.query.trim().toLowerCase(),
     items = [];
@@ -535,13 +548,12 @@ function searchNotes(q) {
       });
     }
   }
-  visit(root, "");
+  visit(folder, scope);
   return { items, truncated };
 }
 export async function operate(op, q, session, token, tag) {
-  if (op === "search") return searchNotes(q);
   const create = ["files", "folders"].includes(op),
-    p = create ? q.parent : q.path;
+    p = op === "search" ? (q.scope ?? "") : create ? q.parent : q.path;
   if (p !== "") validate(p);
   let f = root,
     base = "",
@@ -566,6 +578,7 @@ export async function operate(op, q, session, token, tag) {
     base = i.path;
     f = path.join(f, n + (i.encrypted ? (dir ? ".tar.age" : ".age") : ""));
     if (i.encrypted) {
+      check(op !== "search", 400, "加密目录不支持全文搜索");
       vault = base;
       const grant = session.keys.get(token),
         unlock = op === "unlock" && p === base;
@@ -592,6 +605,10 @@ export async function operate(op, q, session, token, tag) {
         return { token: id, etag };
       }
     }
+  }
+  if (op === "search") {
+    check(dir, 404);
+    return searchNotes(q, f, p);
   }
   if (op === "rename") {
     check(

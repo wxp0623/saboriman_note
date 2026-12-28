@@ -2,22 +2,32 @@ services:
   editor:
     build: .
     image: local/saboriman-note
+    user: "${APP_USER:-node}"
     ports:
-      - "192.168.1.193:8044:8080"
+      - "${HOST_IP:-127.0.0.1}:${HOST_PORT:-8080}:8080"
     environment:
-      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://192.168.1.193:8044}
-      ALLOW_LAN_HTTP: "true"
-      ALLOW_PRIVATE_UPLOAD: "false"
-      PICHOST_IMAGE_HOSTS: "pichost.saboriman-note.com"
-      PICHOST_UPLOAD_URL: "https://pichost.saboriman-note.com/api/images/upload"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-http://127.0.0.1:${HOST_PORT:-8080}}"
+      ALLOW_LAN_HTTP: "${ALLOW_LAN_HTTP:-false}"
+      ALLOW_PRIVATE_UPLOAD: "${ALLOW_PRIVATE_UPLOAD:-false}"
+      PICHOST_IMAGE_HOSTS: "${PICHOST_IMAGE_HOSTS:-}"
+      PICHOST_UPLOAD_URL: "${PICHOST_UPLOAD_URL:-}"
       PICHOST_TOKEN_FILE: /run/secrets/pichost_token
-      PICHOST_AUTH_HEADER: auth-token
-      PICHOST_AUTH_SCHEME: ""
-      PICHOST_FILE_FIELD: image
-      PICHOST_URL_POINTER: /items/0/url
+      PICHOST_AUTH_HEADER: "${PICHOST_AUTH_HEADER:-auth-token}"
+      PICHOST_AUTH_SCHEME: "${PICHOST_AUTH_SCHEME-}"
+      PICHOST_FILE_FIELD: "${PICHOST_FILE_FIELD:-image}"
+      PICHOST_URL_POINTER: "${PICHOST_URL_POINTER:-/items/0/url}"
     volumes:
-      - /vol1/1000/myfiles/note/markdown:/data/notes
-      - ./secrets:/run/secrets:ro
+      - type: bind
+        source: "${NOTES_DIR:-./notes}"
+        target: /data/notes
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${SECRETS_DIR:-./secrets}"
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
@@ -27,3 +37,21 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  # 仅手动执行 docker compose run --rm init，正常启动不会写入密钥目录。
+  init:
+    profiles: ["tools"]
+    image: local/saboriman-note
+    pull_policy: never
+    user: "${APP_USER:-node}"
+    command: ["node", "server.mjs", "hash-password"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - type: bind
+        source: "${SECRETS_DIR:-./secrets}"
+        target: /run/secrets
+        bind:
+          create_host_path: false

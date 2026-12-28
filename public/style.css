@@ -439,7 +439,7 @@ dialog {
   overflow-wrap: anywhere;
 }
 dialog::backdrop {
-  background: #11271e66;
+  background: rgb(0 0 0 / 40%);
 }
 .actions {
   justify-content: flex-end;
@@ -646,7 +646,6 @@ textarea {
     pre,
     code,
     .hljs,
-    th,
     tbody tr:nth-child(even) > td,
     tr:nth-child(even),
     blockquote
@@ -659,6 +658,16 @@ textarea {
   [data-type="html-block"]
   > pre.vditor-ir__preview:has(img) {
   background-color: transparent;
+}
+#editor .vditor-reset table thead th,
+.reader #document table thead th {
+  background-color: var(--accent);
+  color: white;
+}
+#editor .vditor-reset thead th a,
+.reader #document thead th a {
+  color: inherit;
+  text-decoration: underline;
 }
 #editor .vditor-reset :is(th, td, tr, hr) {
   border-color: var(--line);
@@ -1052,6 +1061,14 @@ aside footer button {
   padding: 8px 4px;
   gap: 5px;
 }
+@media (max-width: 480px) {
+  #preferences .settings-tabs svg {
+    display: none;
+  }
+  #preferences .settings-tabs button {
+    font-size: 12px;
+  }
+}
 #preferences:has(#plugin-panel:not([hidden])) {
   width: min(580px, 94vw);
 }
@@ -1312,4 +1329,33 @@ body:not(.dark)
   button:not(:first-child):hover {
   background: #ffffff30;
   color: white;
+}
+
+.root-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#root span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#root-picker {
+  max-height: 45dvh;
+  overflow-y: auto;
+  color: var(--sub);
+}
+#root-picker button {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+aside header:has(#install:not([hidden])) {
+  gap: 2px;
+}
+aside header:has(#install:not([hidden])) button {
+  padding: 6px;
 }

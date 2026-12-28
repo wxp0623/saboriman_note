@@ -594,9 +594,9 @@ const notePlugins = (() => {
   // 全文搜索（search）
   function search() {
     tool(
-      "全文搜索",
+      rootPath ? "全文搜索 · " + rootPath : "全文搜索",
       '<input name="query" required maxlength="512" placeholder="搜索普通笔记的文件名和已保存正文">',
-      (q) => lookup(q.query),
+      (q) => lookup(q.query, { scope: rootPath }),
       "搜索",
     );
   }

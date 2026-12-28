@@ -226,7 +226,7 @@ test("多个来源地址分别通过校验并按访问协议设置 Cookie", asyn
     file = dir + "/.hash",
     port = 18944,
     url = "http://127.0.0.1:" + port,
-    lan = "http://192.168.1.193:8044",
+    lan = "http://192.168.50.10:8080",
     remote = "https://notes.example.test";
   fs.writeFileSync(
     file,
@@ -267,7 +267,7 @@ test("多个来源地址分别通过校验并按访问协议设置 Cookie", asyn
     const viaLAN = await login(lan);
     assert.equal(viaLAN.status, 200);
     assert.doesNotMatch(viaLAN.headers.get("set-cookie"), /; Secure/);
-    assert.equal((await login("http://192.168.1.194:8044")).status, 403);
+    assert.equal((await login("http://192.168.50.11:8080")).status, 403);
   } finally {
     child.kill();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -294,9 +294,8 @@ test(
         ...process.env,
         PORT: 18943,
         PUBLIC_ORIGIN: url,
-        PICHOST_IMAGE_HOSTS: "pichost.saboriman-note.com",
-        PICHOST_UPLOAD_URL:
-          "https://pichost.saboriman-note.com/api/images/upload",
+        PICHOST_IMAGE_HOSTS: "images.example.test",
+        PICHOST_UPLOAD_URL: "https://images.example.test/api/images/upload",
         PICHOST_TOKEN_FILE: root + "/.upload",
         LOGIN_HASH_FILE: file,
       },
@@ -330,6 +329,16 @@ test(
         fs.writeFileSync(root + "/标签" + i + ".md", "内容" + i);
       await page.goto(url);
       assert.equal(await page.title(), "saboriman");
+      const cdp = await page.context().newCDPSession(page);
+      const manifest = await cdp.send("Page.getAppManifest");
+      assert.equal(JSON.parse(manifest.data).display, "standalone");
+      assert.deepEqual(manifest.errors, []);
+      await page.waitForFunction(
+        async () => !!(await navigator.serviceWorker.getRegistration())?.active,
+      );
+      const installability = await cdp.send("Page.getInstallabilityErrors");
+      assert.deepEqual(installability.installabilityErrors, []);
+      await cdp.detach();
       await page.evaluate(() =>
         localStorage.setItem(
           "saboriman.plugins.v1",
@@ -512,7 +521,28 @@ test(
       fs.mkdirSync(root + "/临时目录");
       fs.writeFileSync(root + "/临时目录/删除.md", "test");
       await page.click("#refresh");
-      await page.click('[title="临时目录"]');
+      await page.click('nav [title="临时目录"]', { button: "right" });
+      await page.click('#file-actions [data-action="root"]');
+      await page.waitForSelector('nav [title="临时目录/删除.md"]');
+      assert.equal(await page.innerText("#root"), "临时目录");
+      assert.equal(await page.locator("nav button").count(), 1);
+      await page.reload();
+      await page.waitForSelector('nav [title="临时目录/删除.md"]');
+      assert.equal(await page.locator("nav button").count(), 1);
+      await page.click("aside .new");
+      assert.match(await page.innerText("#modal p"), /临时目录/);
+      await page.click("#cancel");
+      await page.click("#switch-root");
+      await page.click('#root-picker button:has-text("全部笔记")');
+      await page.click('#root-picker button:has-text("拖拽目标")');
+      await page.click("#modal .primary");
+      await page.waitForSelector('#root[title="拖拽目标"]');
+      assert.equal(await page.locator("nav button").count(), 0);
+      await page.click("#switch-root");
+      await page.click('#root-picker button:has-text("上一级")');
+      await page.waitForSelector('#root-picker button:has-text("临时目录")');
+      await page.click("#modal .primary");
+      await page.click('nav [title="临时目录"]');
       const readRoute = "**/api/v1/read";
       let release;
       const gate = new Promise((resolve) => (release = resolve));
@@ -586,6 +616,19 @@ test(
       await page.fill("#tool-fields textarea", "项目\t金额\n苹果\t10");
       await page.click("#tool-form .primary");
       await page.waitForSelector(".vditor-ir table");
+      assert.equal(
+        await page
+          .locator(".vditor-ir thead th")
+          .first()
+          .evaluate((el) => getComputedStyle(el).backgroundColor),
+        await page
+          .locator("#save")
+          .evaluate((el) => getComputedStyle(el).backgroundColor),
+      );
+      assert.equal(
+        await page.locator("#editor .vditor-toolbar__divider").count(),
+        3,
+      );
       await pluginMenu("callout");
       await page.fill("#tool-fields textarea", "提示内容");
       await page.click("#tool-form .primary");
@@ -631,7 +674,7 @@ test(
       await page.waitForFunction(() =>
         document.querySelector(".vditor-ir").innerText.includes("星期"),
       );
-      const pluginImage = "https://pichost.saboriman-note.com/plugin-test.webp";
+      const pluginImage = "https://images.example.test/plugin-test.webp";
       await page.route(pluginImage, (r) => r.fulfill({ status: 204 }));
       await page.click('[data-type="plugins"]');
       await page.click('[data-plugin="image"]');
@@ -709,21 +752,18 @@ test(
         assert(!fs.existsSync(root + "/" + path));
       }
       assert(await page.isVisible("#blank"));
-      const imageURL =
-        "https://pichost.saboriman-note.com/2026/12/eeclPWmaSQsa.webp";
-      if (!process.env.LIVE_IMAGE) {
-        await page.route(imageURL, (route) =>
-          route.fulfill({
-            contentType: "image/png",
-            body: Buffer.from(
-              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
-              "base64",
-            ),
-          }),
-        );
-      }
+      const imageURL = "https://images.example.test/sample/test.webp";
+      await page.route(imageURL, (route) =>
+        route.fulfill({
+          contentType: "image/png",
+          body: Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+            "base64",
+          ),
+        }),
+      );
       const imageNote =
-        "# 图片示例\n\n![cloudflare.png]\\(https\\://pichost.saboriman-note.com/2026/12/eeclPWmaSQsa.webp)\n\n![正常链接](" +
+        "# 图片示例\n\n![sample.png]\\(https\\://images.example.test/sample/test.webp)\n\n![正常链接](" +
         imageURL +
         ")\n\n[官方示例](https://www.youtube.com/watch?v=M7lc1UVf-VE)\n\n[短链接](https://youtu.be/M7lc1UVf-VE?t=1m5s)\n\n[无效地址](https://example.org/watch?v=M7lc1UVf-VE)\n";
       fs.writeFileSync(root + "/图片.md", imageNote);
@@ -1340,13 +1380,12 @@ test(
         );
         await route.fulfill({
           json: {
-            url: "https://pichost.saboriman-note.com/test" + uploads + ".webp",
+            url: "https://images.example.test/test" + uploads + ".webp",
           },
         });
       });
-      await page.route(
-        "https://pichost.saboriman-note.com/test*.webp",
-        (route) => route.fulfill({ status: 204 }),
+      await page.route("https://images.example.test/test*.webp", (route) =>
+        route.fulfill({ status: 204 }),
       );
       for (const [mode, type] of [
         ["ir", "paste"],
@@ -1393,7 +1432,7 @@ test(
         const content = fs.readFileSync(root + "/测试.md", "utf8");
         assert.equal(
           content.match(
-            /!\[paste\.png\]\(https:\/\/pichost\.saboriman-note\.com\/test\d\.webp\)/g,
+            /!\[paste\.png\]\(https:\/\/images\.example\.test\/test\d\.webp\)/g,
           )?.length,
           uploads,
           mode + " " + content,
@@ -1433,6 +1472,55 @@ test(
       await page.click("#modal .primary");
       await page.waitForSelector(".vditor-ir [contenteditable=true]");
       assert.match(await page.innerText(".vditor-ir"), /private text/);
+      const updated = randomUUID();
+      const other = await browser.newPage();
+      await other.goto(url);
+      await other.fill("#password", password);
+      await other.click("#signin .primary");
+      await other.waitForSelector("aside");
+      await page.click("#settings");
+      await page.click('[data-panel="password-panel"]');
+      assert.equal(
+        await page
+          .locator("#preferences")
+          .evaluate((el) => getComputedStyle(el, "::backdrop").backgroundColor),
+        "rgba(0, 0, 0, 0.4)",
+      );
+      await page.fill("#current-password", "wrong");
+      await page.fill("#new-password", updated);
+      await page.fill("#repeat-password", updated);
+      await page.click("#password-panel .primary");
+      await page.waitForSelector(
+        '#password-panel small:has-text("当前密码错误")',
+      );
+      await page.fill("#current-password", password);
+      await page.click("#password-panel .primary");
+      await page.waitForSelector(
+        '#password-panel small:has-text("登录密码已修改")',
+        { timeout: 15000 },
+      );
+      assert.equal(
+        (await other.request.get(url + "/api/v1/session")).status(),
+        401,
+      );
+      await other.close();
+      const { loginSettings } = await import("./storage.mjs");
+      const { verify } = await import("@node-rs/argon2");
+      assert(
+        await verify(
+          await loginSettings(fs.readFileSync(file, "utf8").trim()),
+          updated,
+        ),
+      );
+      await page.click("#settings-close");
+      await page.click("#logout");
+      await page.waitForSelector("#login");
+      await page.fill("#password", password);
+      await page.click("#signin .primary");
+      await page.waitForSelector('#error:has-text("站点密码错误")');
+      await page.fill("#password", updated);
+      await page.click("#signin .primary");
+      await page.waitForSelector("aside");
       await page.click("#logout");
       await page.waitForSelector("#login");
     } finally {
@@ -1601,4 +1689,18 @@ test("移动文件夹保留子树，拒绝循环和同名覆盖", async () => {
   );
   await operate("rename", { ...req, path, parent: "" }, s);
   assert(fs.existsSync(root + "/来源/子目录/记录.md"));
+});
+
+test("全文搜索仅遍历选定顶级目录，保留完整路径", async () => {
+  fs.mkdirSync(root + "/范围/子目录", { recursive: true });
+  fs.writeFileSync(root + "/范围/子目录/内.md", "查找范围测试");
+  fs.writeFileSync(root + "/外.md", "查找范围测试");
+  const q = { query: "查找范围测试", scope: "范围" };
+  const { items } = await operate("search", q, s);
+  assert.deepEqual(
+    items.map((i) => i.path),
+    ["范围/子目录/内.md"],
+  );
+  for (const scope of ["..", "范围/../", "外.md", "不存在"])
+    await assert.rejects(operate("search", { ...q, scope }, s));
 });
