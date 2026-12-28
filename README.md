@@ -6,6 +6,8 @@
 
 [快速部署](#快速部署) · [环境变量](#环境变量) · [使用指南](docs/usage.md) · [备份与迁移](#备份与迁移) · [开发与测试](#开发与测试)
 
+想先试用编辑器，可以打开 [Vditor 官方示例](https://b3log.org/vditor/demo/index.html)。编写笔记时，可查阅 [Markdown 基本语法（中文）](https://markdown.com.cn/basic-syntax/)。
+
 ## 功能
 
 - **编辑**　即时渲染、所见即所得、分屏预览、大纲、自动保存、版本冲突提示和八套主题。
