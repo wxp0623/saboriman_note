@@ -17,6 +17,19 @@
 - **私密笔记**　支持单文件或整个目录独立加密。加密内容不参与全文搜索，也不能分享。
 - **独立应用**　通过 HTTPS 访问后，可在支持的浏览器中安装 PWA。编辑和读取笔记需要连接服务器。
 
+# preview
+## 预览
+![xiaohongshu-note-1798116111719.png](https://pichost.saboriman-note.com/2026/12/sxx6Z3pcgiCP.png)
+## 导出PDF
+![Snipaste_2026-12-28_18-17-14.png](https://pichost.saboriman-note.com/2026/12/eZhve4Pqvcno.png)
+
+
+## 分享
+![Snipaste_2026-12-28_18-17-28.png](https://pichost.saboriman-note.com/2026/12/n9swnnXOHoxB.png)
+
+![Snipaste_2026-12-28_18-18-52.png](https://pichost.saboriman-note.com/2026/12/s4LmpFl1KHy0.png)
+
+
 ## 快速部署
 
 推荐使用 Linux 和 Docker Compose v2 或更新版本。在项目根目录执行以下命令。
