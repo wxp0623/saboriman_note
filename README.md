@@ -22,13 +22,12 @@
 # preview
 ## 预览
 ![xiaohongshu-note-1798116111719.png](https://pichost.saboriman-note.com/2026/12/sxx6Z3pcgiCP.png)
+
 ## 导出PDF
 ![Snipaste_2026-12-28_18-17-14.png](https://pichost.saboriman-note.com/2026/12/eZhve4Pqvcno.png)
-
-
-## 分享
 ![Snipaste_2026-12-28_18-17-28.png](https://pichost.saboriman-note.com/2026/12/n9swnnXOHoxB.png)
 
+## 分享
 ![Snipaste_2026-12-28_18-18-52.png](https://pichost.saboriman-note.com/2026/12/s4LmpFl1KHy0.png)
 
 
