@@ -21,6 +21,7 @@ let auth,
 const tree = new Map(),
   inside = (p) => grant && (p === grant.path || p.startsWith(grant.path + "/"));
 const status = (t) => ($("#status").textContent = t);
+const isReader = () => auth?.role === "reader";
 function tell(t) {
   clearTimeout(toastTimer);
   $("#toast").textContent = t;
@@ -178,7 +179,13 @@ function finishOpening(request) {
   $("#editor").inert = false;
   $("#editor").removeAttribute("aria-busy");
 }
+const readerOutline = createPreviewOutline(
+  $("#outline"),
+  $("#reading-area"),
+  $("#editor"),
+);
 function destroy(keepOpening = false) {
+  if ($("#document")) readerOutline.clear();
   notePlugins.clear();
   $("#tool-popup").hidePopover();
   $("#tool-dialog").close();
@@ -197,6 +204,7 @@ function destroy(keepOpening = false) {
   editor = null;
   $("#editor").replaceChildren();
   hide("#editor");
+  if (isReader()) hide("#outline");
   hide("#blank", false);
   hide("#merge");
   hide("#discard");
@@ -411,7 +419,7 @@ function applyPathChange(item, path, result) {
 let draggedItem;
 function dropTarget(button, target, locked = false) {
   function accepts(item) {
-    if (!item || locked) return false;
+    if (isReader() || !item || locked) return false;
     const { path } = item;
     const inArchive = !!inside(path) && path !== grant.path;
     return (
@@ -594,7 +602,8 @@ function render() {
         b.style.paddingLeft = 10 + (filter ? 0 : depth * 14) + "px";
         b.classList.toggle("selected", item.path === selected);
         b.onclick = run(() => choose(item));
-        if (!item.conflict) {
+        if (isReader()) b.oncontextmenu = (e) => e.preventDefault();
+        else if (!item.conflict) {
           if (item.dir) dropTarget(b, item.path, item.encrypted && !unlocked);
           if (!item.encrypted || unlocked) {
             b.draggable = true;
@@ -717,7 +726,8 @@ async function choose(item) {
       rememberDocument(p);
       selected = p;
       parent = withinRoot(p) ? p.split("/").slice(0, -1).join("/") : rootPath;
-      mount(request);
+      if (isReader()) await previewNote(request);
+      else mount(request);
     } catch (error) {
       if (opening !== request) return;
       finishOpening(request);
@@ -859,6 +869,7 @@ async function removeItem(item) {
   $("#cancel").focus();
 }
 function create(dir) {
+  if (isReader()) return;
   const priv = inside(parent);
   modal(
     dir ? "新建目录" : "新建文档",
@@ -1151,6 +1162,36 @@ for (const type of ["paste", "dragover", "drop"]) {
     true,
   );
 }
+async function previewNote(request) {
+  const view = document.createElement("div");
+  const dark = document.body.classList.contains("dark");
+  const mode = dark ? "dark" : "light";
+  view.id = "document";
+  $("#editor").replaceChildren(view);
+  hide("#blank");
+  hide("#editor", false);
+  $("#editor").scrollTop = 0;
+  await Vditor.preview(view, normalizePicHostImages(doc.content), {
+    cdn: "/vditor",
+    lang: "zh_CN",
+    markdown: { sanitize: true },
+    mode,
+    hljs: {
+      enable: true,
+      style: dark ? "github-dark" : "github",
+      renderMenu: bindCodeCopy,
+    },
+    render: { media: { enable: false } },
+    transform: cleanMarkdown,
+    theme: { current: mode, path: "/vditor/dist/css/content-theme" },
+  });
+  if (opening !== request) return;
+  for (const input of view.querySelectorAll("input")) input.disabled = true;
+  renderYouTube(view);
+  readerOutline.build(view);
+  status("参照模式");
+  finishOpening(request);
+}
 function mount(request) {
   hide("#blank");
   hide("#editor", false);
@@ -1339,7 +1380,7 @@ $("#logout").onclick = run(async () => {
 channel.onmessage = ({ data }) => {
   if (data === null) reset();
   else if (data?.pluginsChanged) notePlugins.refreshPrefs();
-  else if (data?.uploadChanged && auth)
+  else if (data?.uploadChanged && auth && !isReader())
     run(async () => applyUpload(await api("settings", {})))();
   else if (data === grant?.path) clearPrivate();
 };
@@ -1377,7 +1418,9 @@ document.onvisibilitychange = async () => {
   $("main").style.visibility = "hidden";
   if (!document.hidden && auth) {
     try {
-      applyUpload(await api("session"));
+      const current = await api("session");
+      if (current.csrfToken !== auth?.csrfToken) reset();
+      else applyUpload(current);
       notePlugins.refreshPrefs();
       if (grant) {
         if (Date.now() >= grant.until) clearPrivate();
@@ -1391,6 +1434,15 @@ document.onvisibilitychange = async () => {
 };
 async function start(info) {
   auth = info;
+  $("main").classList.toggle("reference", isReader());
+  hide("#outline", isReader());
+  hide("#reader-label", !isReader());
+  $("#reader-label").textContent = isReader()
+    ? "参照模式 · " + info.username
+    : "";
+  $("#blank h2").textContent = isReader()
+    ? "选择一篇笔记查看"
+    : "打开或新建一篇笔记";
   try {
     rootPath = parent = localStorage.getItem(rootKey) || "";
   } catch {}
@@ -1408,7 +1460,12 @@ $("#eye").onclick = () => {
 $("#signin").onsubmit = async (e) => {
   e.preventDefault();
   try {
-    await start(await api("login", { password: $("#password").value }));
+    await start(
+      await api("login", {
+        username: $("#username").value.trim(),
+        password: $("#password").value,
+      }),
+    );
     $("#password").value = "";
   } catch (err) {
     $("#error").textContent = err.message;
@@ -1425,7 +1482,7 @@ const shareDialog = $("#share-dialog");
 $("#export").onclick = () => {
   if (!doc) return;
   documentExport.open({
-    editorPrint: true,
+    editorPrint: !isReader(),
     name: doc.path.split("/").pop(),
     content: dirty ? editor.getValue() : doc.content,
     sensitive: !!inside(doc.path),
@@ -1573,6 +1630,7 @@ function editorFields(theme, outline, delay, width, extension = true) {
   $("#pref-delay").value = delay;
   $("#pref-width").value = width;
 }
+const picFields = ["endpoint", "hosts", "header", "scheme", "field", "pointer"];
 function providerFields() {
   const provider = $("#provider").value;
   const pic = provider === "pichost",
@@ -1593,26 +1651,23 @@ function providerFields() {
     imgbb: "API Key",
     cloudinary: "API Secret",
   }[provider];
+  hide("#host-address", pic);
+  hide("#pic-options", !pic);
   $("#host-address").textContent = {
-    pichost: original.endpoint || "服务器尚未配置 PicHost 地址",
+    pichost: "",
     oss: "上传至 note/ 目录。请使用可公开读取图片的 Bucket，并仅授权写入该目录。",
     imgbb: "图片将上传到 ImgBB，使用 API Key 授权。",
     cloudinary: "使用 Cloudinary 标准上传接口。",
   }[provider];
-  $("#host-source").textContent = pic
-    ? { site: "已在网站保存", file: "来自服务器文件", none: "未配置" }[
-        original.source
-      ]
-    : profile.saved
-      ? "已在网站保存"
-      : "未配置";
+  const saved = pic ? original.source === "site" : profile.saved;
+  $("#host-source").textContent = saved ? "已在网站保存" : "未配置";
   $("#host-token").value = "";
   $("#host-token").disabled = false;
   $("#host-file").checked = false;
   $("#clear-caption").textContent = pic
-    ? "清除网站令牌，改用服务器文件"
+    ? "清除令牌（需关闭上传）"
     : "清除此服务的配置和密钥（需关闭上传）";
-  hide("#file-option", pic ? original.source !== "site" : !profile.saved);
+  hide("#file-option", !saved);
   hide("#host-tags", !pic && !cld);
   hide('label[for="host-tags"]', !pic && !cld);
 }
@@ -1625,7 +1680,24 @@ function hostFields() {
     region: $("#region").value.trim().replace(/^oss-/, ""),
     account: $("#account").value.trim(),
     cloud: $("#cloud").value.trim(),
-    clearKey: $("#provider").value !== "pichost" && $("#host-file").checked,
+    clearKey: $("#host-file").checked,
+    pic:
+      $("#provider").value === "pichost"
+        ? Object.fromEntries(
+            picFields.map((key) => {
+              const value = $("#pic-" + key).value.trim();
+              return [
+                key,
+                key === "hosts"
+                  ? value
+                      .split(/[,，]/)
+                      .map((x) => x.trim().toLowerCase())
+                      .filter(Boolean)
+                  : value,
+              ];
+            }),
+          )
+        : undefined,
     enabled: $("#host-enabled").checked,
     privateUpload: $("#host-private").checked,
     quality: Number($("#host-quality").value),
@@ -1633,10 +1705,64 @@ function hostFields() {
       .value.split(/[,，]/)
       .map((t) => t.trim())
       .filter(Boolean),
-    useFile: $("#host-file").checked,
     token: $("#host-token").value.trim(),
   };
 }
+const readerSelect = $("#reader-select"),
+  readerForm = $("#reader-panel");
+function clearReaderForm() {
+  const existing = !!readerSelect.value;
+  hide("#reader-new", existing);
+  $("#reader-name").required = !existing;
+  $("#reader-name").value = "";
+  $("#reader-password").value = "";
+  hide("#reader-delete", !existing);
+  $("#reader-panel .primary").textContent = existing ? "重置密码" : "创建账号";
+  $("#reader-panel small").textContent = "";
+}
+function populateReaders(names, selected = "") {
+  readerSelect.replaceChildren(
+    new Option("新建参照账号", ""),
+    ...names.map((name) => new Option(name, name)),
+  );
+  readerSelect.value = selected;
+  clearReaderForm();
+}
+readerSelect.onchange = clearReaderForm;
+async function updateReader(action) {
+  const username = readerSelect.value || $("#reader-name").value.trim();
+  const feedback = $("#reader-panel small");
+  if (
+    action === "delete" &&
+    !(await confirmAction(
+      "确定删除参照账号「" + username + "」？该账号将无法继续访问笔记。",
+    ))
+  )
+    return;
+  busySettings(true);
+  try {
+    const { readers } = await api("settings/readers", {
+      action,
+      username,
+      password: action === "delete" ? undefined : $("#reader-password").value,
+    });
+    populateReaders(readers, action === "delete" ? "" : username);
+    feedback.textContent = {
+      create: "已创建账号",
+      reset: "已重置密码",
+      delete: "已删除账号",
+    }[action];
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    busySettings(false);
+  }
+}
+readerForm.onsubmit = (e) => {
+  e.preventDefault();
+  updateReader(readerSelect.value ? "reset" : "create");
+};
+$("#reader-delete").onclick = () => updateReader("delete");
 const passwordForm = $("#password-panel");
 function clearPasswordForm() {
   passwordForm.reset();
@@ -1664,8 +1790,10 @@ passwordForm.onsubmit = async (event) => {
   }
 };
 function panel(id) {
-  hide("#settings-form > .actions", id === "password-panel");
-  hide("#settings-message", id === "password-panel");
+  const independent = ["password-panel", "reader-panel"].includes(id);
+  hide("#settings-form > .actions", independent);
+  hide("#settings-message", independent);
+  if (id !== "reader-panel") clearReaderForm();
   if (id !== "password-panel") clearPasswordForm();
   for (const tab of preferences.querySelectorAll("[data-panel]")) {
     const current = tab.dataset.panel === id;
@@ -1681,6 +1809,7 @@ $("#host-file").onchange = () => {
   if ($("#host-file").checked) $("#host-token").value = "";
 };
 $("#settings").onclick = run(async () => {
+  if (isReader()) return;
   const [info] = await Promise.all([
     api("settings", {}),
     notePlugins.loadPrefs(),
@@ -1689,10 +1818,15 @@ $("#settings").onclick = run(async () => {
   original = info;
   applyUpload(info);
   settingsForm.reset();
+  populateReaders(info.readers);
   notePlugins.settings();
   $("#host-enabled").checked = info.enabled;
   $("#host-private").checked = info.privateUpload;
   $("#provider").value = info.provider;
+  for (const key of picFields)
+    $("#pic-" + key).value =
+      key === "hosts" ? info.pic.hosts.join(", ") : info.pic[key];
+  $("#pic-advanced").open = false;
   providerFields();
   $("#host-quality").value = info.quality;
   $("#host-tags").value = info.tags.join(", ");
@@ -1713,6 +1847,7 @@ $("#settings").onclick = run(async () => {
 $("#settings-close").onclick = $("#settings-cancel").onclick = () =>
   preferences.close();
 preferences.onclose = () => {
+  clearReaderForm();
   clearPasswordForm();
   $("#host-token").value = "";
   message.textContent = "";
@@ -1771,8 +1906,9 @@ settingsForm.onsubmit = async (e) => {
     if (JSON.stringify(next) !== initialHost) {
       message.textContent = "正在保存图床设置…";
       const info = await api("settings/save", next);
-      refreshImages =
-        info.imageOrigin && !imageHosts.includes(info.imageOrigin);
+      refreshImages = info.imageOrigins.some(
+        (origin) => !imageHosts.includes(origin),
+      );
       applyUpload(info);
       channel.postMessage({ uploadChanged: true });
     }

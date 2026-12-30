@@ -15,7 +15,7 @@ const notePlugins = (() => {
   async function loadPrefs() {
     const session = auth,
       before = version;
-    if (!session || preferences.open) return;
+    if (!session || isReader() || preferences.open) return;
     let data = await api("plugins", { version: before });
     if (
       auth !== session ||

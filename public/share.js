@@ -31,113 +31,17 @@ theme.onchange = () => {
   } catch {}
 };
 const initial = applyTheme();
-const narrow = matchMedia("(max-width: 900px)");
-const toggle = $("#toggle-outline");
-const contents = $("#contents");
-const topButton = $("#back-top");
-let headings = [],
-  active = -1,
-  scheduled = false;
-function refreshPosition() {
-  scheduled = false;
-  topButton.hidden = scrollY < 260;
-  if (!headings.length) return;
-  let low = 0,
-    high = headings.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (headings[mid].getBoundingClientRect().top <= 100) low = mid + 1;
-    else high = mid;
-  }
-  const atEnd =
-    scrollY > 0 &&
-    scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
-  const next = atEnd ? headings.length - 1 : Math.max(0, low - 1);
-  if (active === next) return;
-  const buttons = $("#sections").children;
-  buttons[active]?.removeAttribute("aria-current");
-  active = next;
-  const current = buttons[next];
-  current.setAttribute("aria-current", "location");
-  if (!contents.hidden) {
-    const box = current.getBoundingClientRect(),
-      panel = contents.getBoundingClientRect();
-    if (box.top < panel.top || box.bottom > panel.bottom)
-      contents.scrollTop += box.top - panel.top - panel.height / 2;
-  }
-}
-function schedulePosition() {
-  if (!scheduled) requestAnimationFrame(refreshPosition);
-  scheduled = true;
-}
-function setOutline(open) {
-  contents.hidden = !open || !headings.length;
-  toggle.setAttribute("aria-expanded", String(!contents.hidden));
-  $(".reading-layout").classList.toggle("expanded", !contents.hidden);
-  if (!contents.hidden) {
-    $("#sections [aria-current]")?.removeAttribute("aria-current");
-    active = -1;
-  }
-  schedulePosition();
-}
-function buildOutline() {
-  headings = Array.from(
-    $("#document").querySelectorAll("h1,h2,h3,h4,h5,h6"),
-  ).filter((h) => h.textContent.trim() && !h.closest("pre,svg,code"));
-  toggle.hidden = !headings.length;
-  const base = headings.reduce(
-    (level, h) => Math.min(level, Number(h.tagName[1])),
-    6,
-  );
-  $("#sections").replaceChildren(
-    ...headings.map((h) => {
-      const b = document.createElement("button");
-      b.textContent = h.textContent.trim();
-      b.style.paddingLeft = 12 + (Number(h.tagName[1]) - base) * 12 + "px";
-      // The URL fragment holds the share token, so never navigate by heading ID.
-      b.onclick = () => {
-        if (narrow.matches) setOutline(false);
-        h.scrollIntoView({ block: "start" });
-      };
-      return b;
-    }),
-  );
-  setOutline(!narrow.matches);
-}
-toggle.onclick = () => setOutline(contents.hidden);
-topButton.onclick = () => {
-  if (narrow.matches) setOutline(false);
-  window.scrollTo({
-    top: 0,
-    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
-      ? "instant"
-      : "smooth",
-  });
-};
-window.addEventListener("scroll", schedulePosition, { passive: true });
-window.addEventListener("resize", schedulePosition);
-narrow.onchange = () => setOutline(!narrow.matches);
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !contents.hidden) {
-    setOutline(false);
-    toggle.focus();
-  }
-});
-document.addEventListener("click", (e) => {
-  if (
-    narrow.matches &&
-    !contents.hidden &&
-    !contents.contains(e.target) &&
-    !toggle.contains(e.target)
-  )
-    setOutline(false);
-});
+const outline = createPreviewOutline(
+  $("#toggle-outline"),
+  $(".reading-layout"),
+  window,
+  $("#back-top"),
+);
 new ResizeObserver(() => {
   for (const el of $("#document").querySelectorAll(
     ".language-echarts,.language-mindmap",
   ))
     window.echarts?.getInstanceByDom(el)?.resize();
-  schedulePosition();
 }).observe($("#document"));
 async function load(password) {
   $("#error").textContent = "";
@@ -174,7 +78,7 @@ async function load(password) {
       theme: { current: initial.current, path: contentThemes },
     });
     renderYouTube($("#editor"));
-    buildOutline();
+    outline.build($("#document"));
     const sensitive = !!password;
     $("#export").onclick = () =>
       documentExport.open({
@@ -206,8 +110,7 @@ window.onpagehide = () => {
   $("#export").onclick = null;
   $("#export").hidden = true;
   $("#reader").hidden = true;
-  headings = [];
-  $("#sections").replaceChildren();
+  outline.clear();
   $("#filename").textContent = "";
   document.title = "saboriman";
   $("#document").replaceChildren();

@@ -318,7 +318,17 @@ export async function loginSettings(secret, next) {
   write(loginFile, encrypted, existing && hash(existing));
 }
 const settingsFile = path.join(internal, "upload-settings.age");
-export async function uploadSettings(password, value) {
+export function uploadSettings(password, value) {
+  return encryptedSettings(settingsFile, password, value);
+}
+export function readerSettings(password, value) {
+  return encryptedSettings(
+    path.join(internal, "reader-accounts.age"),
+    password,
+    value,
+  );
+}
+async function encryptedSettings(settingsFile, password, value) {
   check(stat(internal).isDirectory());
   const existing = fs.existsSync(settingsFile)
     ? raw(settingsFile, 65536)
@@ -326,6 +336,7 @@ export async function uploadSettings(password, value) {
   if (value === undefined)
     return existing ? JSON.parse(await open(existing, password, false)) : null;
   const encrypted = await seal(Buffer.from(JSON.stringify(value)), password);
+  check(encrypted.length <= 65536, 400, "设置数据超出容量");
   check(stat(internal).isDirectory());
   write(settingsFile, encrypted, existing && hash(existing));
 }

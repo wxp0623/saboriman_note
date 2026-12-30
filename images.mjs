@@ -4,43 +4,122 @@ import {
   prepareProvider,
   imageHost,
 } from "./providers.mjs";
-import fs from "node:fs";
 import sharp from "sharp";
 import { check, uploadSettings } from "./storage.mjs";
 import { randomUUID } from "node:crypto";
-const env = process.env;
 export { hosts, sendImage };
-const hosts = (env.PICHOST_IMAGE_HOSTS || "")
-  .split(",")
-  .map((x) => x.trim())
-  .filter(Boolean);
-check(hosts.every((h) => /^[a-z0-9.-]+$/.test(h)));
-const picHosts = [...hosts];
+const hosts = [];
+const defaults = {
+  endpoint: "",
+  hosts: [],
+  header: "auth-token",
+  scheme: "",
+  field: "image",
+  pointer: "/items/0/url",
+};
+function picSettings(input) {
+  check(input && typeof input === "object", 400, "请检查 PicHost 设置");
+  const { endpoint, hosts, header, scheme, field, pointer } = {
+    ...defaults,
+    ...input,
+  };
+  const hostname = (v) =>
+    typeof v === "string" &&
+    v.length <= 253 &&
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(v) &&
+    !v.endsWith(".localhost");
+  check(
+    typeof endpoint === "string" && endpoint.length <= 2048,
+    400,
+    "请检查上传地址",
+  );
+  let url;
+  if (endpoint) {
+    try {
+      url = new URL(endpoint);
+    } catch {}
+    check(
+      url?.protocol === "https:" &&
+        hostname(url.hostname) &&
+        !url.username &&
+        !url.password &&
+        !url.hash &&
+        !url.search,
+      400,
+      "请填写 HTTPS 上传地址，不含账号、查询参数或片段",
+    );
+  }
+  check(
+    Array.isArray(hosts) && hosts.length <= 32 && hosts.every(hostname),
+    400,
+    "图片域名请填写主机名，使用逗号分隔",
+  );
+  check(
+    typeof header === "string" &&
+      /^[a-zA-Z][a-zA-Z0-9-]{0,63}$/.test(header) &&
+      !/^(host|content-.*|transfer-encoding|connection|cookie|proxy-.*|origin|referer|forwarded|x-forwarded-.*)$/i.test(
+        header,
+      ),
+    400,
+    "请检查认证请求头",
+  );
+  check(
+    typeof scheme === "string" && /^[a-zA-Z0-9._-]{0,64}$/.test(scheme),
+    400,
+    "请检查令牌前缀",
+  );
+  check(
+    typeof field === "string" &&
+      /^[a-zA-Z0-9_.-]{1,64}$/.test(field) &&
+      field !== "tagNames",
+    400,
+    "请检查文件字段",
+  );
+  check(
+    typeof pointer === "string" &&
+      /^\/[^\s]{1,255}$/.test(pointer) &&
+      !/~(?![01])/.test(pointer),
+    400,
+    "请填写以 / 开头的 JSON 路径",
+  );
+  return {
+    endpoint: url?.href || "",
+    hosts: hosts.length ? [...new Set(hosts)] : url ? [url.hostname] : [],
+    header,
+    scheme,
+    field,
+    pointer,
+  };
+}
 let config = {
   provider: "pichost",
   profiles: {},
   history: [],
   enabled: true,
-  privateUpload: env.ALLOW_PRIVATE_UPLOAD === "true",
+  privateUpload: false,
+  pic: defaults,
   tags: ["note"],
   quality: 90,
   token: "",
   version: randomUUID(),
 };
-const endpoint = env.PICHOST_UPLOAD_URL || "";
+
 let unreadable = false;
 export async function initSettings(secret) {
   try {
     const stored = await uploadSettings(secret);
     if (stored) {
-      config = { ...config, ...stored };
+      // 旧版本只在加密配置中保留上传地址和网站令牌。
+      const { endpoint, pic, ...other } = stored;
+      config = {
+        ...config,
+        ...other,
+        pic: picSettings(pic ?? { endpoint: endpoint || "" }),
+      };
+      for (const host of config.pic.hosts) allowHost(host);
       for (const host of config.history) allowHost(host);
       for (const [name, p] of Object.entries(config.profiles))
         if (p.secret) allowHost(imageHost(name, p));
-      if (stored.endpoint !== endpoint) {
-        config = { ...config, enabled: false, token: "" };
-        unreadable = true;
-      }
     }
   } catch {
     config.enabled = false;
@@ -53,13 +132,7 @@ function allowHost(host) {
 function readToken() {
   if (config.provider !== "pichost")
     return config.profiles[config.provider]?.secret || "";
-  if (!endpoint || !picHosts.length) return "";
-  if (config.token) return config.token;
-  try {
-    return fs.readFileSync(env.PICHOST_TOKEN_FILE, "utf8").trim();
-  } catch {
-    return "";
-  }
+  return config.pic.endpoint && config.pic.hosts.length ? config.token : "";
 }
 export function settings() {
   const { token, profiles, ...visible } = config;
@@ -73,20 +146,10 @@ export function settings() {
   return {
     ...visible,
     profiles: masked,
-    imageOrigin:
-      config.provider !== "pichost" && profiles[config.provider]?.secret
-        ? "https://" + imageHost(config.provider, profiles[config.provider])
-        : "",
-    endpoint,
+    imageOrigins: hosts.map((h) => "https://" + h),
     unreadable,
     upload: config.enabled && available,
-    source: token
-      ? "site"
-      : endpoint &&
-          env.PICHOST_TOKEN_FILE &&
-          fs.existsSync(env.PICHOST_TOKEN_FILE)
-        ? "file"
-        : "none",
+    source: token ? "site" : "none",
   };
 }
 export async function updateSettings(q, secret) {
@@ -116,9 +179,7 @@ export async function updateSettings(q, secret) {
     "最多 10 个标签，每个标签最多 32 个字符",
   );
   check(
-    typeof q.token === "string" &&
-      /^[!-~]{0,2048}$/.test(q.token) &&
-      typeof q.useFile === "boolean",
+    typeof q.token === "string" && /^[!-~]{0,2048}$/.test(q.token),
     400,
     "请填写纯 API 令牌，不带空格或前缀",
   );
@@ -133,18 +194,29 @@ export async function updateSettings(q, secret) {
       "请填写所选图床的密钥，清除密钥前请关闭上传",
     );
   }
-  const token =
-    provider !== "pichost"
-      ? config.token
-      : q.useFile
-        ? ""
-        : q.token || config.token;
-  const history = [...config.history];
+  let { pic, token } = config;
+  if (provider === "pichost") {
+    pic = picSettings(q.pic);
+    token = q.clearKey ? "" : q.token || token;
+    check(
+      !token || q.token || pic.endpoint === config.pic.endpoint,
+      400,
+      "更换上传地址时请重新填写 API 令牌",
+    );
+    check(
+      !enabled || (pic.endpoint && token),
+      400,
+      "请填写上传地址和 API 令牌，清除令牌前请关闭上传",
+    );
+  }
+  const history = [
+    ...new Set([...config.history, ...config.pic.hosts, ...pic.hosts]),
+  ];
   if (provider !== "pichost" && profiles[provider].secret) {
     const host = imageHost(provider, profiles[provider]);
     if (!history.includes(host)) history.push(host);
-    check(history.length <= 32, 400, "已达到历史图床域名数量上限");
   }
+  check(history.length <= 32, 400, "已达到历史图床域名数量上限");
   const next = {
     provider,
     profiles,
@@ -154,13 +226,12 @@ export async function updateSettings(q, secret) {
     quality,
     tags: [...new Set(tags)],
     token,
-    endpoint,
+    pic,
     version: randomUUID(),
   };
   await uploadSettings(secret, next);
   config = next;
-  if (provider !== "pichost" && profiles[provider].secret)
-    allowHost(imageHost(provider, profiles[provider]));
+  for (const host of history) allowHost(host);
   unreadable = false;
   return settings();
 }
@@ -203,15 +274,11 @@ async function sendImage(file, request = fetch) {
   const target =
     provider === "pichost"
       ? {
-          url: endpoint,
-          field: env.PICHOST_FILE_FIELD || "file",
-          pointer: env.PICHOST_URL_POINTER || "/url",
+          url: current.pic.endpoint,
+          field: current.pic.field,
+          pointer: current.pic.pointer,
           headers: {
-            [env.PICHOST_AUTH_HEADER || "Authorization"]: (
-              (env.PICHOST_AUTH_SCHEME ?? "Bearer") +
-              " " +
-              apiKey
-            ).trim(),
+            [current.pic.header]: (current.pic.scheme + " " + apiKey).trim(),
           },
         }
       : prepareProvider(provider, profiles[provider], form, current.tags);
@@ -273,7 +340,7 @@ async function sendImage(file, request = fetch) {
       result.protocol === "https:" &&
         (target.host
           ? target.host === result.host
-          : picHosts.includes(result.host)) &&
+          : current.pic.hosts.includes(result.host)) &&
         !result.username &&
         !result.password,
     );

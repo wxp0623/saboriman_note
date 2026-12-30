@@ -787,6 +787,7 @@ textarea {
 .reader #theme {
   border-radius: 9px;
 }
+main.reference #outline[aria-expanded="true"],
 #toggle-outline[aria-expanded="true"] {
   background: var(--hover);
 }
@@ -1358,4 +1359,85 @@ aside header:has(#install:not([hidden])) {
 }
 aside header:has(#install:not([hidden])) button {
   padding: 6px;
+}
+main.reference
+  :is(
+    #settings,
+    aside .appearance,
+    aside .tools,
+    #blank .tools,
+    #protect,
+    #share,
+    #save
+  ) {
+  display: none !important;
+}
+main.reference #editor {
+  overflow: auto;
+  min-height: 0;
+  display: block;
+}
+#reader-label {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--accent);
+}
+#reader-panel input.field {
+  width: 65%;
+}
+#preferences .settings-tabs {
+  flex-wrap: wrap;
+}
+#preferences .settings-tabs button {
+  white-space: nowrap;
+}
+#signin {
+  max-height: 96dvh;
+  overflow: auto;
+}
+
+#reading-area {
+  display: contents;
+}
+main.reference #document :is(h1, h2, h3, h4, h5, h6) {
+  scroll-margin-top: 20px;
+}
+@media (min-width: 901px) {
+  main.reference #reading-area.expanded {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  main.reference #contents {
+    position: static;
+    align-self: stretch;
+    max-height: none;
+    width: clamp(168px, 18vw, 240px);
+    margin: 0;
+    padding: 20px 10px;
+  }
+}
+@media (max-width: 900px) {
+  main.reference #contents {
+    top: 100px;
+    max-height: calc(100dvh - 120px);
+  }
+}
+
+#pic-options,
+#pic-advanced[open] {
+  display: grid;
+  gap: 8px;
+}
+#pic-advanced summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+#pic-advanced label {
+  margin-top: 8px;
+}
+#pic-options input {
+  min-width: 0;
 }

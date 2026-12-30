@@ -288,15 +288,11 @@ test(
       }),
     );
     const url = "http://127.0.0.1:18943";
-    fs.writeFileSync(root + "/.upload", "test-token");
     const child = spawn(process.execPath, ["server.mjs"], {
       env: {
         ...process.env,
         PORT: 18943,
         PUBLIC_ORIGIN: url,
-        PICHOST_IMAGE_HOSTS: "images.example.test",
-        PICHOST_UPLOAD_URL: "https://images.example.test/api/images/upload",
-        PICHOST_TOKEN_FILE: root + "/.upload",
         LOGIN_HASH_FILE: file,
       },
       stdio: "inherit",
@@ -432,7 +428,15 @@ test(
       await page.fill("#plugin-rows", "6");
       await page.uncheck("#plug-date");
       await page.click('[data-panel="host-panel"]');
-      assert.match(await page.innerText("#host-source"), /服务器文件/);
+      assert.equal(await page.innerText("#host-source"), "未配置");
+      await page.fill(
+        "#pic-endpoint",
+        "https://images.example.test/api/images/upload",
+      );
+      await page.fill("#pic-hosts", "images.example.test, cdn.example.test");
+      await page.click("#pic-advanced summary");
+      assert.equal(await page.inputValue("#pic-header"), "auth-token");
+      await page.fill("#pic-scheme", "Bearer");
       await page.fill("#host-token", "settings-test-secret");
       await page.fill("#host-tags", "note，笔记");
       await page.fill("#host-quality", "82");
@@ -487,7 +491,11 @@ test(
       assert.equal(await page.innerText("#credential-name"), "API Key");
       await page.selectOption("#provider", "pichost");
       await page.check("#host-enabled");
-      await page.check("#host-file");
+      assert.equal(
+        await page.inputValue("#pic-hosts"),
+        "images.example.test, cdn.example.test",
+      );
+      assert.equal(await page.inputValue("#pic-scheme"), "Bearer");
       await page.click('[data-panel="editor-panel"]');
       assert.equal(await page.inputValue("#pref-delay"), "3000");
       assert.equal(await page.isChecked("#plug-date"), false);
@@ -923,6 +931,10 @@ test(
           ),
           "```",
           "",
+          "|日期|说明|状态|",
+          "|---|---|---|",
+          "|2026-12-27|https://example.org/" + "abc".repeat(120) + "|OK|",
+          "",
           "|编号|说明|",
           "|---|---|",
           "|0|https://example.org/" + "abcdef".repeat(22) + "|",
@@ -1120,6 +1132,18 @@ test(
       }
       assert.ok(
         await pdfPreview.evaluate((root) => {
+          const [date, details, status] = [
+            ...root.querySelectorAll("table"),
+          ].at(-2).rows[1].cells;
+          const range = root.ownerDocument.createRange();
+          range.selectNodeContents(date);
+          if (!(
+            range.getClientRects().length === 1 &&
+            date.offsetWidth > status.offsetWidth &&
+            details.offsetWidth > date.offsetWidth &&
+            date.clientWidth >= date.scrollWidth
+          ))
+            return false;
           const [id, description] = [...root.querySelectorAll("table")].at(-1)
             .rows[0].cells;
           const bg = (sel) =>
@@ -1461,7 +1485,9 @@ test(
       );
       await page.keyboard.press("Escape");
       await page.click(".vditor-ir [contenteditable=true]");
-      await page.keyboard.insertText("private text");
+      await page.keyboard.type("# private text");
+      await page.keyboard.press("Enter");
+      await page.keyboard.insertText("正文");
       await page.waitForTimeout(250);
       await page.click("#lock");
       await page.click("#confirmation .primary");
@@ -1517,10 +1543,140 @@ test(
       await page.waitForSelector("#login");
       await page.fill("#password", password);
       await page.click("#signin .primary");
-      await page.waitForSelector('#error:has-text("站点密码错误")');
+      await page.waitForSelector('#error:has-text("用户名或密码错误")');
       await page.fill("#password", updated);
       await page.click("#signin .primary");
       await page.waitForSelector("aside");
+      await page.click("#settings");
+      await page.click('[data-panel="reader-panel"]');
+      const reader = await browser.newPage(),
+        readerPassword = randomUUID();
+      for (const name of ["访客", "同事"]) {
+        await page.selectOption("#reader-select", "");
+        await page.fill("#reader-name", name);
+        await page.fill("#reader-password", readerPassword);
+        await page.click("#reader-panel .primary");
+        await page.waitForSelector(
+          '#reader-panel small:has-text("已创建账号")',
+        );
+      }
+      fs.writeFileSync(
+        root + "/大纲测试.md",
+        "# 开始\n\n" + "正文\n\n".repeat(60) + "## 结束\n",
+      );
+      await reader.goto(url);
+      await reader.fill("#username", "同事");
+      await reader.fill("#password", readerPassword);
+      await reader.click("#signin .primary");
+      await reader.waitForSelector("#reader-label");
+      await reader.reload();
+      await reader.waitForSelector('nav [title="日记.md"]');
+      assert.equal(
+        await reader
+          .locator(
+            "#settings:visible,.new:visible,.folder:visible,nav [draggable=true],nav [aria-haspopup]",
+          )
+          .count(),
+        0,
+      );
+      await reader.click('nav [title="日记.md"]', { button: "right" });
+      assert.equal(await reader.locator("nav [aria-haspopup]").count(), 0);
+      await reader.click('nav [title="日记.md"]');
+      await reader.waitForSelector("#modal [name=password]");
+      assert.equal(await reader.locator("#document").count(), 0);
+      await reader.fill("#modal [name=password]", password);
+      await reader.click("#modal .primary");
+      await reader.waitForSelector('#document:has-text("private text")');
+      assert.equal(
+        await reader
+          .locator(
+            "#editor [contenteditable=true],.vditor-toolbar,#save:visible,#share:visible,#protect:visible",
+          )
+          .count(),
+        0,
+      );
+      const denied = await reader.evaluate(async () => {
+        const session = await (await fetch("/api/v1/session")).json();
+        const results = {};
+        for (const op of [
+          "settings",
+          "settings/save",
+          "settings/readers",
+          "settings/password",
+          "plugins",
+          "plugins/save",
+          "files",
+          "folders",
+          "rename",
+          "delete",
+          "encrypt",
+          "share/create",
+          "images",
+          "save",
+        ]) {
+          results[op] = (
+            await fetch("/api/v1/" + (op === "save" ? "files" : op), {
+              method: op === "save" ? "PUT" : "POST",
+              headers: { "X-CSRF-Token": session.csrfToken },
+              body: op === "images" ? new FormData() : "{}",
+            })
+          ).status;
+        }
+        return results;
+      });
+      for (const [op, status] of Object.entries(denied))
+        assert.equal(status, 403, op);
+      await reader.waitForSelector('#sections button:has-text("private text")');
+      await reader.click("#lock");
+      await reader.click("#confirmation .primary");
+      await reader.waitForSelector("#document", { state: "detached" });
+      assert.equal(await reader.locator("#sections button").count(), 0);
+      await reader.click('nav [title="大纲测试.md"]');
+      await reader.waitForSelector("#contents");
+      assert.deepEqual(
+        await reader.locator("#sections button").allTextContents(),
+        ["开始", "结束"],
+      );
+      await reader.click("#outline");
+      assert.equal(await reader.isVisible("#contents"), false);
+      await reader.click("#outline");
+      await reader.click("#sections button:last-child");
+      await reader.waitForSelector("#sections button:last-child[aria-current]");
+      assert(
+        await reader.locator("#editor").evaluate((el) => el.scrollTop > 0),
+      );
+      await reader.setViewportSize({ width: 390, height: 720 });
+      await reader.waitForSelector("#contents", { state: "hidden" });
+      await reader.click("#outline");
+      await reader.click("#sections button:first-child");
+      assert.equal(await reader.isVisible("#contents"), false);
+      await reader.setViewportSize({ width: 1280, height: 720 });
+      if (!(await reader.isVisible("aside"))) await reader.click("#menu");
+      await reader.click('nav [title="标签7.md"]');
+      await reader.waitForSelector('#document:has-text("内容7")');
+      assert.equal(await reader.isVisible("#outline"), false);
+      const replacement = randomUUID();
+      await page.fill("#reader-password", replacement);
+      await page.click("#reader-panel .primary");
+      await page.waitForSelector('#reader-panel small:has-text("已重置密码")');
+      assert.equal(
+        (await reader.request.get(url + "/api/v1/session")).status(),
+        401,
+      );
+      await reader.reload();
+      await reader.fill("#username", "同事");
+      await reader.fill("#password", replacement);
+      await reader.click("#signin .primary");
+      await reader.waitForSelector("#reader-label");
+      await page.click("#reader-delete");
+      await page.click('button[value="accept"]');
+      await page.waitForSelector('#reader-panel small:has-text("已删除账号")');
+      assert.equal(
+        (await reader.request.get(url + "/api/v1/session")).status(),
+        401,
+      );
+      await reader.close();
+      await page.click("#settings-close");
       await page.click("#logout");
       await page.waitForSelector("#login");
     } finally {
@@ -1530,18 +1686,38 @@ test(
   },
 );
 test("PicHost 转码、凭据和返回域名校验", async () => {
-  const key = root + "/.token";
-  fs.writeFileSync(key, "test-token");
-  Object.assign(process.env, {
-    PICHOST_TOKEN_FILE: key,
-    PICHOST_UPLOAD_URL: "https://upload.example.org/upload",
-    PICHOST_IMAGE_HOSTS: "img.example.org",
-    PICHOST_FILE_FIELD: "image",
-    PICHOST_URL_POINTER: "/items/0/url",
-    PICHOST_AUTH_SCHEME: "",
-    PICHOST_AUTH_HEADER: "auth-token",
-  });
-  const { sendImage } = await import("./images.mjs");
+  const { sendImage, settings, updateSettings } = await import("./images.mjs");
+  const secret = randomUUID();
+  const pic = {
+    ...settings().pic,
+    endpoint: "https://upload.example.org/upload",
+    hosts: ["img.example.org"],
+  };
+  const initial = { ...settings(), pic, token: "test-token", enabled: true };
+  for (const invalid of [
+    { endpoint: "http://example.org/upload" },
+    { hosts: ["bad; img-src *"] },
+    { header: "Host" },
+    { scheme: "bad\r\nheader" },
+    { pointer: "items" },
+  ]) {
+    await assert.rejects(
+      updateSettings({ ...initial, pic: { ...pic, ...invalid } }, secret),
+      { status: 400 },
+    );
+  }
+  await updateSettings(initial, secret);
+  await assert.rejects(
+    updateSettings(
+      {
+        ...settings(),
+        pic: { ...pic, endpoint: "https://other.example.org/upload" },
+        token: "",
+      },
+      secret,
+    ),
+    { status: 400 },
+  );
   const { default: sharp } = await import("sharp");
   const png = await sharp({
     create: { width: 2, height: 3, channels: 3, background: "red" },
@@ -1571,12 +1747,9 @@ test("PicHost 转码、凭据和返回域名校验", async () => {
   await assert.rejects(sendImage(new File(["<svg/>"], "a.png")), {
     status: 415,
   });
-  const { settings, updateSettings } = await import("./images.mjs");
-  const secret = randomUUID();
   const next = {
     ...settings(),
     token: "changed-token",
-    useFile: false,
     tags: ["note", "笔记"],
     quality: 75,
   };

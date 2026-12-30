@@ -2,7 +2,7 @@
 
 自托管的 Markdown 笔记应用。笔记直接保存在一个本地目录，普通文档可用其他编辑器读取。服务端使用 Node.js，编辑器基于 Vditor，无需数据库。
 
-适合个人或互相信任的小组。**全站共用一个登录密码**，登录者都能修改普通笔记和站点设置。对外提供单篇文档时，可生成只读分享链接。
+适合个人或互相信任的小组。管理员 `admin` 可以编辑笔记、管理设置和创建多个参照账号。参照账号可只读浏览全部普通笔记，加密内容仍需独立密码解锁。对外提供单篇文档时，可生成只读分享链接。
 
 > **个人非商业使用免费，商业使用须事先取得书面授权。** 详见[版权与使用说明](#版权与使用说明)。
 
@@ -48,7 +48,6 @@ chmod 700 secrets
 ```dotenv
 NOTES_DIR=/srv/saboriman/notes
 SECRETS_DIR=/srv/saboriman/secrets
-APP_USER=1000:1000
 ```
 
 默认运行用户是镜像内的 `node`（UID 1000）。如果使用其他用户，可用 `id -u` 和 `id -g` 查看宿主机用户和组编号，按实际权限填写 `APP_USER`。该用户须能读写笔记目录、初始化密钥目录，运行期间密钥目录只读。
@@ -69,13 +68,13 @@ docker compose up -d --build
 docker compose ps
 ```
 
-打开 [http://127.0.0.1:8080](http://127.0.0.1:8080)。日常修改密码请使用「设置 → 登录密码」。安装、编辑、分享和插件操作详见[使用指南](docs/usage.md)。
+打开 [http://127.0.0.1:8080](http://127.0.0.1:8080)。使用 `admin` 和安装时设置的密码登录，升级后沿用原站点密码。通过「设置 → 登录密码」修改管理员密码，通过「设置 → 参照账号」管理只读用户。安装、编辑、分享和插件操作详见[使用指南](docs/usage.md)。
 
-升级时先备份，保留原有 `.env` 和数据目录，对照 [`.env.example`](.env.example) 补齐新参数，再执行 `docker compose up -d --build`。从旧版迁移时，应先把原 Compose 中的挂载目录、端口、访问地址和图床参数写入本机 `.env`。
+升级时先备份，保留原有 `.env` 和数据目录，对照 [`.env.example`](.env.example) 补齐新参数，再执行 `docker compose up -d --build`。从旧版升级时请保留原挂载目录、端口和访问地址。旧图床参数请按下方说明迁移到网站设置。
 
 ## 环境变量
 
-以下为 Compose 使用的配置。编辑 `.env` 后运行 `docker compose config -q` 检查语法，再执行 `docker compose up -d`。容器内的端口固定为 8080。
+默认部署无需修改环境变量。以下是 Compose 支持的可选配置。编辑 `.env` 后运行 `docker compose config -q` 检查语法，再执行 `docker compose up -d`。容器内的端口固定为 8080。
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -86,7 +85,6 @@ docker compose ps
 | `HOST_PORT` | `8080` | 宿主机端口 |
 | `PUBLIC_ORIGIN` | `http://127.0.0.1:8080` | 浏览器访问来源，协议、主机、非默认端口必须一致。多个来源用英文逗号分隔，不带路径或末尾斜杠 |
 | `ALLOW_LAN_HTTP` | `false` | 允许通过局域网私有 IPv4 地址使用 HTTP |
-| `ALLOW_PRIVATE_UPLOAD` | `false` | 首次配置时是否允许在加密文档上传图片，后续以网站设置为准 |
 
 ### 域名和反向代理
 
@@ -110,23 +108,16 @@ ALLOW_LAN_HTTP=true
 
 ### 可选图床
 
-不配置图床也可以使用笔记。阿里云 OSS、ImgBB、Cloudinary 可在「设置 → 图片上传」配置。使用自建 PicHost 时，请按服务端接口填写以下变量。
+图床为可选功能。管理员在「设置 → 图片上传」中选择 PicHost、阿里云 OSS、ImgBB 或 Cloudinary。配置保存到服务器并跨设备生效，无需修改 `.env` 或重启容器。图床图片和导出文档为明文。
 
-| 参数 | Compose 默认值 | 说明 |
-| --- | --- | --- |
-| `PICHOST_UPLOAD_URL` | 空 | HTTPS 上传接口地址，不要在 URL 中放密钥 |
-| `PICHOST_IMAGE_HOSTS` | 空 | 允许显示的 HTTPS 图片域名，英文逗号分隔，仅填写主机名 |
-| `PICHOST_AUTH_HEADER` | `auth-token` | 认证请求头 |
-| `PICHOST_AUTH_SCHEME` | 空 | 令牌前缀，例如 `Bearer` |
-| `PICHOST_FILE_FIELD` | `image` | 上传文件的表单字段 |
-| `PICHOST_URL_POINTER` | `/items/0/url` | 从响应 JSON 中提取图片地址的路径 |
+PicHost 通常只需填写 HTTPS 上传地址和 API 令牌。如果图片由 CDN 提供，请同时填写图片域名。自定义认证头、令牌前缀、文件字段和响应路径见[使用指南](docs/usage.md#图片上传与编辑器设置)。
 
-令牌可在网站设置中填写，或单独写入密钥目录中的 `pichost_token`。网站设置优先。请勿将令牌放进公开仓库。图床图片不随笔记加密，导出文档也为明文。
+**旧版升级**　已在网站保存的令牌和上传地址可继续使用。以前仅通过部署参数或密钥文件配置的值，请先保留副本，升级后在网站填写并核对图片域名及高级设置。验证后可清理旧图床变量。
 
 ## 备份与迁移
 
 1. 保存编辑内容，执行 `docker compose stop editor`，暂停其他写入程序。
-2. 备份完整笔记目录，包含隐藏的 `.vditor-internal/`。其中有分享索引、插件配置、加密登录配置、图床设置和事务恢复文件。
+2. 备份完整笔记目录，包含隐藏的 `.vditor-internal/`。其中有分享索引、插件配置、加密登录配置、参照账号、图床设置和事务恢复文件。
 3. 单独保管密钥目录和本机 `.env`。更改登录密码后仍需原始 `login_hash` 解密配置。模板以明文保存，独立加密密码无法找回。
 4. 恢复时核对路径和权限，再启动容器。恢复旧备份也可能恢复当时的密码和分享链接。
 
@@ -134,7 +125,7 @@ ALLOW_LAN_HTTP=true
 
 ## 开发与测试
 
-建议使用 Node.js 22.12+ 和 npm。从源码直接运行时使用进程环境变量，不会自动读取 Compose 的 `.env`。
+Docker 镜像固定为 Node.js 22.22.0。本地开发可用 `nvm install` 读取 `.nvmrc` 安装同一版本。从源码直接运行时使用进程环境变量，不会自动读取 Compose 的 `.env`。
 
 ```sh
 npm ci
@@ -142,7 +133,7 @@ node server.mjs hash-password
 npm start
 ```
 
-默认监听 `127.0.0.1:8080`，可用 `BIND_HOST`、`PORT`、`NOTES_ROOT`、`LOGIN_HASH_FILE`、`PICHOST_TOKEN_FILE` 分别指定监听地址、端口、笔记根目录、登录哈希文件和图床令牌文件。直接运行使用的默认笔记目录是 `notes`，默认登录哈希文件是 `secrets/login_hash`。PicHost 协议参数请显式按实际接口设置。直接运行前请停止使用同一目录的容器。
+默认监听 `127.0.0.1:8080`，可用 `BIND_HOST`、`PORT`、`NOTES_ROOT`、`LOGIN_HASH_FILE` 分别指定监听地址、端口、笔记根目录、登录哈希文件。直接运行使用的默认笔记目录是 `notes`，默认登录哈希文件是 `secrets/login_hash`。直接运行前请停止使用同一目录的容器。
 
 ```sh
 npm test

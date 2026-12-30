@@ -8,6 +8,7 @@ const files = [
   ".dockerignore",
   ".env.example",
   ".gitignore",
+  ".nvmrc",
   "Dockerfile",
   "compose.yaml",
   "README.md",

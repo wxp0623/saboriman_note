@@ -8,14 +8,6 @@ services:
     environment:
       PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-http://127.0.0.1:${HOST_PORT:-8080}}"
       ALLOW_LAN_HTTP: "${ALLOW_LAN_HTTP:-false}"
-      ALLOW_PRIVATE_UPLOAD: "${ALLOW_PRIVATE_UPLOAD:-false}"
-      PICHOST_IMAGE_HOSTS: "${PICHOST_IMAGE_HOSTS:-}"
-      PICHOST_UPLOAD_URL: "${PICHOST_UPLOAD_URL:-}"
-      PICHOST_TOKEN_FILE: /run/secrets/pichost_token
-      PICHOST_AUTH_HEADER: "${PICHOST_AUTH_HEADER:-auth-token}"
-      PICHOST_AUTH_SCHEME: "${PICHOST_AUTH_SCHEME-}"
-      PICHOST_FILE_FIELD: "${PICHOST_FILE_FIELD:-image}"
-      PICHOST_URL_POINTER: "${PICHOST_URL_POINTER:-/items/0/url}"
     volumes:
       - type: bind
         source: "${NOTES_DIR:-./notes}"

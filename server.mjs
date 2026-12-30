@@ -51,8 +51,15 @@ if (process.argv[2] === "hash-password") {
 }
 if (!env.NOTES_ROOT && !fs.existsSync("notes"))
   fs.mkdirSync("notes", { mode: 0o700 });
-const { operate, check, recover, readShare, pluginSettings, loginSettings } =
-  await import("./storage.mjs");
+const {
+  operate,
+  check,
+  recover,
+  readShare,
+  pluginSettings,
+  loginSettings,
+  readerSettings,
+} = await import("./storage.mjs");
 const secret = fs.readFileSync(hashFile, "utf8").trim();
 check(/^\$argon2id\$v=19\$m=65536,t=3,p=1\$[\w+/]+\$[\w+/]+$/.test(secret));
 const allowedOrigins = new Set(origins);
@@ -83,6 +90,17 @@ check(
 );
 recover();
 let loginHash = await loginSettings(secret);
+let readers = new Map(await readerSettings(secret));
+const readerOps = new Set([
+  "tree",
+  "read",
+  "search",
+  "unlock",
+  "lock",
+  "check",
+  "touch",
+  "logout",
+]);
 const { hosts, settings, initSettings, updateSettings, testUpload, sendImage } =
   await import("./images.mjs");
 await initSettings(secret);
@@ -120,8 +138,10 @@ async function api(req, res, op, q, file) {
     );
   const info = (x) => ({
     csrfToken: x.csrf,
-    upload: settings().upload,
-    privateUpload: settings().privateUpload,
+    role: x.role,
+    username: x.username,
+    upload: x.role === "admin" && settings().upload,
+    privateUpload: x.role === "admin" && settings().privateUpload,
     expiresAt: x.until,
   });
   if (op === "session" && req.method === "GET") {
@@ -175,6 +195,11 @@ async function api(req, res, op, q, file) {
   if (op !== "login") {
     check(s, 401, "请重新登录");
     check(s.csrf === req.headers["x-csrf-token"], 403);
+    check(
+      s.role === "admin" || readerOps.has(op),
+      403,
+      "参照模式仅允许查看文档",
+    );
     // 后台同步不能延长空闲会话。
     if (op === "plugins") return pluginSettings(q.version);
     s.until = Math.min(s.end, Date.now() + 1800000);
@@ -207,10 +232,49 @@ async function api(req, res, op, q, file) {
     attempts.delete(rate);
     return {};
   }
+  if (op === "settings/readers") {
+    const { action, username, password } = q;
+    check(
+      typeof username === "string" &&
+        /^[\p{L}\p{N}_.-]{1,32}$/u.test(username) &&
+        username.toLowerCase() !== "admin",
+      400,
+      "用户名限 1–32 个文字、数字、点、下划线或短横线，不能使用 admin",
+    );
+    check(["create", "reset", "delete"].includes(action));
+    check(
+      action === "create" ? !readers.has(username) : readers.has(username),
+      409,
+      "账号已变更或用户名重复，请重新打开设置",
+    );
+    const next = new Map(readers);
+    if (action === "delete") next.delete(username);
+    else {
+      check(
+        typeof password === "string" &&
+          Array.from(password).length >= 8 &&
+          password.length <= 1024,
+        400,
+        "密码至少 8 位",
+      );
+      next.set(username, await hashLogin(password));
+    }
+    await readerSettings(secret, [...next]);
+    readers = next;
+    for (const [key, session] of sessions)
+      if (session.username === username) sessions.delete(key);
+    return { readers: [...readers.keys()] };
+  }
   if (op === "login") {
-    check(await verify(loginHash, q.password), 401, "站点密码错误");
+    const { username = "admin" } = q;
+    const admin = username === "admin";
+    const credential = admin ? loginHash : readers.get(username);
+    const valid = await verify(credential ?? loginHash, q.password);
+    check(credential && valid, 401, "用户名或密码错误");
     const key = id(),
       session = {
+        username,
+        role: admin ? "admin" : "reader",
         csrf: id(),
         keys: new Map(),
         until: Date.now() + 1800000,
@@ -231,7 +295,7 @@ async function api(req, res, op, q, file) {
     check(q.prefs !== undefined);
     return pluginSettings(q.version, q.prefs);
   }
-  if (op === "settings") return settings();
+  if (op === "settings") return { ...settings(), readers: [...readers.keys()] };
   if (op === "settings/save") return updateSettings(q, secret);
   if (op === "settings/test") {
     check(q.version === settings().version, 409, "设置已变更，请重新打开设置");

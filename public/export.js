@@ -183,6 +183,7 @@ const documentExport = (() => {
     style.textContent = css;
     output.prepend(style);
     document.body.append(output);
+    output.style.maxWidth = "178mm";
     await preparePrint(output);
     if (active !== job) return;
     dialog.close();

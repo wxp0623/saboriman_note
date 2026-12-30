@@ -94,6 +94,8 @@ body {
 }
 #preview table {
   display: table;
+  overflow: visible;
+  word-break: normal;
   width: 100%;
   table-layout: auto;
   border-collapse: collapse;

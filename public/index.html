@@ -48,7 +48,17 @@
           </g>
         </svg>
         <h1>saboriman</h1>
-        <label>站点密码</label>
+        <label for="username">用户名</label>
+        <div class="field">
+          <input
+            id="username"
+            required
+            autocomplete="username"
+            value="admin"
+            maxlength="32"
+          />
+        </div>
+        <label for="password">密码</label>
         <div class="field">
           <input
             id="password"
@@ -106,7 +116,8 @@
         </div>
         <nav></nav>
         <footer>
-          <label class="appearance"
+          <span id="reader-label" hidden></span
+          ><label class="appearance"
             ><i data-lucide="palette"></i>
             <select
               id="theme"
@@ -168,7 +179,13 @@
             ><button class="folder">新建目录</button>
           </div>
         </section>
-        <div id="editor" hidden></div>
+        <div id="reading-area">
+          <div id="editor" hidden></div>
+          <div id="contents" role="navigation" aria-label="文档大纲" hidden>
+            <b>文档大纲</b>
+            <div id="sections"></div>
+          </div>
+        </div>
         <div id="opening" role="status" aria-live="polite" hidden>
           <span>正在打开文档…</span>
           <strong></strong>
@@ -276,6 +293,9 @@
           >
             <i data-lucide="key-round"></i>登录密码
           </button>
+          <button type="button" data-panel="reader-panel" aria-pressed="false">
+            <i data-lucide="users"></i>参照账号
+          </button>
         </div>
         <section id="host-panel">
           <label>启用图片上传<input type="checkbox" id="host-enabled" /></label>
@@ -288,6 +308,43 @@
             </select></label
           >
           <p id="host-address"></p>
+          <div id="pic-options">
+            <label for="pic-endpoint">上传地址</label>
+            <input
+              class="field"
+              id="pic-endpoint"
+              maxlength="2048"
+              placeholder="https://images.example.com/api/images/upload"
+            />
+            <label for="pic-hosts">图片域名</label>
+            <input
+              class="field"
+              id="pic-hosts"
+              placeholder="默认使用上传域名，多个域名用逗号分隔"
+            />
+            <details id="pic-advanced">
+              <summary>高级设置</summary>
+              <label
+                >认证请求头<input class="field" id="pic-header" maxlength="64"
+              /></label>
+              <label
+                >令牌前缀<input
+                  class="field"
+                  id="pic-scheme"
+                  maxlength="64"
+                  placeholder="可留空，例如 Bearer"
+              /></label>
+              <label
+                >文件字段<input class="field" id="pic-field" maxlength="64"
+              /></label>
+              <label
+                >响应 JSON 路径<input
+                  class="field"
+                  id="pic-pointer"
+                  maxlength="256"
+              /></label>
+            </details>
+          </div>
           <label id="bucket-row"
             >Bucket<input class="field" id="bucket" placeholder="my-notes"
           /></label>
@@ -314,7 +371,7 @@
           />
           <label id="file-option"
             ><input type="checkbox" id="host-file" /><span id="clear-caption"
-              >清除网站令牌，改用服务器文件</span
+              >清除令牌（需关闭上传）</span
             ></label
           >
           <label for="host-tags">上传标签</label>
@@ -406,11 +463,49 @@
               maxlength="1024"
           /></label>
           <p>
-            修改全站共享登录密码后，其他会话需重新登录。笔记和分享的独立密码保持不变。请先保存其他设备上的修改。
+            修改管理员 admin
+            的登录密码后，其他会话需重新登录。笔记和分享的独立密码保持不变。请先保存其他设备上的修改。
           </p>
         </section>
         <small role="status"></small>
         <div class="actions"><button class="primary">修改登录密码</button></div>
+      </form>
+      <form id="reader-panel" hidden>
+        <section>
+          <p>
+            参照账号可查看全部普通笔记。加密内容仍需独立密码。重置密码或删除账号后，该账号的现有会话将失效。
+          </p>
+          <label
+            >账号<select id="reader-select">
+              <option value="">新建参照账号</option>
+            </select></label
+          >
+          <label id="reader-new"
+            >用户名<input
+              class="field"
+              id="reader-name"
+              required
+              maxlength="32"
+              autocomplete="off"
+              placeholder="请输入用户名"
+          /></label>
+          <label
+            >新密码<input
+              class="field"
+              id="reader-password"
+              type="password"
+              autocomplete="new-password"
+              minlength="8"
+              maxlength="1024"
+              required
+              placeholder="至少 8 位"
+          /></label>
+        </section>
+        <small role="status"></small>
+        <div class="actions">
+          <button type="button" id="reader-delete" hidden>删除账号</button
+          ><button class="primary">创建账号</button>
+        </div>
       </form>
     </dialog>
     <div popover id="tool-popup"></div>

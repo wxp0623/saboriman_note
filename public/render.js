@@ -232,6 +232,38 @@ async function renderForExport(work, content, dark, isCurrent, prepareSvg) {
     el.replaceWith(img);
   }
 }
+// 用浏览器按整列内容测量自然宽度。短列保留原宽，较长列按需求分配余量。
+function fitPrintTables(output) {
+  const tables = [...output.querySelectorAll("table")].filter(
+    (table) =>
+      table.rows.length && !table.querySelector("table, [colspan], [rowspan]"),
+  );
+  for (const table of tables) {
+    table.style.maxWidth = "none";
+    table.style.width = "max-content";
+  }
+  const layouts = tables.map((table) => {
+    const cells = [...table.rows[0].cells];
+    // 为折叠边框和打印时的像素取整预留少量空间。
+    const widths = cells.map(
+      (cell) => Math.ceil(cell.getBoundingClientRect().width) + 4,
+    );
+    const available = table.parentElement.clientWidth - 2;
+    const total = widths.reduce((sum, w) => sum + w, 0);
+    if (available <= 0 || total <= available) return null;
+    const base = widths.map((w) => Math.min(w, available / cells.length));
+    const reserved = base.reduce((sum, w) => sum + w, 0);
+    const scale = (available - reserved) / (total - reserved);
+    return widths.map((w, i) => (base[i] + (w - base[i]) * scale) / available);
+  });
+  tables.forEach((table, i) => {
+    table.style.removeProperty("max-width");
+    table.style.width = "100%";
+    layouts[i]?.forEach((ratio, column) => {
+      table.rows[0].cells[column].style.width = ratio * 100 + "%";
+    });
+  });
+}
 async function preparePrint(output) {
   for (const img of output.querySelectorAll("img")) img.loading = "eager";
   await Promise.race([
@@ -241,4 +273,137 @@ async function preparePrint(output) {
     exportDelay(8000),
   ]);
   await document.fonts.ready;
+  fitPrintTables(output);
+}
+
+// 分享页滚动整个窗口，参照模式仅滚动正文区域。
+function createPreviewOutline(
+  toggle,
+  layout,
+  scrollport = window,
+  topButton = null,
+) {
+  const narrow = matchMedia("(max-width: 900px)");
+
+  const contents = $("#contents");
+  const sections = $("#sections");
+  let headings = [],
+    active = -1,
+    scheduled = false;
+  function refreshPosition() {
+    scheduled = false;
+    if (topButton) topButton.hidden = scrollY < 260;
+    if (!headings.length) return;
+    const threshold =
+      scrollport === window ? 100 : scrollport.getBoundingClientRect().top + 32;
+    let low = 0,
+      high = headings.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (headings[mid].getBoundingClientRect().top <= threshold) low = mid + 1;
+      else high = mid;
+    }
+    const scroller =
+      scrollport === window ? document.documentElement : scrollport;
+    const atEnd =
+      scroller.scrollTop > 0 &&
+      scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+    const next = atEnd ? headings.length - 1 : Math.max(0, low - 1);
+    if (active === next) return;
+    const buttons = sections.children;
+    buttons[active]?.removeAttribute("aria-current");
+    active = next;
+    const current = buttons[next];
+    current.setAttribute("aria-current", "location");
+    if (!contents.hidden) {
+      const box = current.getBoundingClientRect(),
+        panel = contents.getBoundingClientRect();
+      if (box.top < panel.top || box.bottom > panel.bottom)
+        contents.scrollTop += box.top - panel.top - panel.height / 2;
+    }
+  }
+  function schedulePosition() {
+    if (!scheduled) requestAnimationFrame(refreshPosition);
+    scheduled = true;
+  }
+  function setOutline(open) {
+    contents.hidden = !open || !headings.length;
+    toggle.setAttribute("aria-expanded", String(!contents.hidden));
+    layout.classList.toggle("expanded", !contents.hidden);
+    if (!contents.hidden) {
+      $("#sections [aria-current]")?.removeAttribute("aria-current");
+      active = -1;
+    }
+    schedulePosition();
+  }
+  function build(view) {
+    active = -1;
+    observer.disconnect();
+    observer.observe(view);
+    headings = Array.from(view.querySelectorAll("h1,h2,h3,h4,h5,h6")).filter(
+      (h) => h.textContent.trim() && !h.closest("pre,svg,code"),
+    );
+    toggle.hidden = !headings.length;
+    const base = headings.reduce(
+      (level, h) => Math.min(level, Number(h.tagName[1])),
+      6,
+    );
+    sections.replaceChildren(
+      ...headings.map((h) => {
+        const b = document.createElement("button");
+        b.textContent = h.textContent.trim();
+        b.style.paddingLeft = 12 + (Number(h.tagName[1]) - base) * 12 + "px";
+        // The URL fragment holds the share token, so never navigate by heading ID.
+        b.onclick = () => {
+          if (narrow.matches) setOutline(false);
+          h.scrollIntoView({ block: "start" });
+        };
+        return b;
+      }),
+    );
+    setOutline(!narrow.matches);
+  }
+  toggle.addEventListener("click", () => {
+    if (headings.length) setOutline(contents.hidden);
+  });
+  if (topButton)
+    topButton.onclick = () => {
+      if (narrow.matches) setOutline(false);
+      window.scrollTo({
+        top: 0,
+        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "instant"
+          : "smooth",
+      });
+    };
+  scrollport.addEventListener("scroll", schedulePosition, { passive: true });
+  window.addEventListener("resize", schedulePosition);
+  narrow.onchange = () => {
+    if (headings.length) setOutline(!narrow.matches);
+  };
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !contents.hidden) {
+      setOutline(false);
+      toggle.focus();
+    }
+  });
+  document.addEventListener("click", (e) => {
+    if (
+      narrow.matches &&
+      !contents.hidden &&
+      !contents.contains(e.target) &&
+      !toggle.contains(e.target)
+    )
+      setOutline(false);
+  });
+
+  const observer = new ResizeObserver(schedulePosition);
+  function clear() {
+    observer.disconnect();
+    headings = [];
+    active = -1;
+    sections.replaceChildren();
+    setOutline(false);
+  }
+  return { build, clear };
 }
