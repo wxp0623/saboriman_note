@@ -1241,6 +1241,14 @@ function mount(request) {
       "redo",
       "edit-mode",
       "preview",
+      {
+        name: "note-outline",
+        tip: "大纲",
+        icon: lucide.createElement(lucide.icons.ListTree).outerHTML,
+        click() {
+          if (ready) setOutline(!$("#editor").classList.contains("outline-open"));
+        },
+      },
       "fullscreen",
     ],
     upload: { handler: upload, accept: "image/png,image/jpeg,image/webp" },
@@ -1269,6 +1277,7 @@ function mount(request) {
     after() {
       if (instance !== epoch) return;
       ready = true;
+      syncOutlineButton();
       finishOpening(request);
       stats();
       status("已保存");
@@ -1277,18 +1286,22 @@ function mount(request) {
     },
   });
 }
+function syncOutlineButton() {
+  const button = $('#editor .vditor-toolbar [data-type="note-outline"]');
+  if (!button) return;
+  const open = $("#editor").classList.contains("outline-open");
+  button.setAttribute("aria-expanded", String(open));
+  button.classList.toggle("vditor-menu--current", open);
+}
 function setOutline(open) {
   $("#editor").classList.toggle("outline-open", open);
-  $("#outline").setAttribute("aria-expanded", String(open));
+  syncOutlineButton();
   if (!ready) return;
   const v = editor.vditor;
   v.options.outline.enable = open;
   v.outline.toggle(v, open, false);
   if (open) v.outline.render(v);
 }
-$("#outline").onclick = () => {
-  if (ready) setOutline(!$("#editor").classList.contains("outline-open"));
-};
 const themeSelect = $("#theme");
 function applyTheme() {
   const dark = themeSelect.selectedOptions[0].hasAttribute("data-dark");
@@ -1447,7 +1460,7 @@ document.onvisibilitychange = async () => {
 async function start(info) {
   auth = info;
   $("main").classList.toggle("reference", isReader());
-  hide("#outline", isReader());
+  hide("#outline");
   hide("#reader-label", !isReader());
   $("#reader-label").textContent = isReader()
     ? "参照模式 · " + info.username
