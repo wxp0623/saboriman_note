@@ -1239,7 +1239,12 @@ function mount(request) {
       {
         name: "note-outline",
         tip: "大纲",
-        icon: lucide.createElement(lucide.icons.ListTree).outerHTML,
+        icon: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+          width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="3" width="20" height="18" rx="2"/>
+          <path d="M11 3v18M14 8h5m-3 4h3m-5 4h5"/>
+        </svg>`,
         click() {
           if (ready) setOutline(!$("#editor").classList.contains("outline-open"));
         },
