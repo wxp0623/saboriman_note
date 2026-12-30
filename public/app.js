@@ -1236,11 +1236,6 @@ function mount(request) {
       "|",
       ...notePlugins.toolbar(),
       noteAI.toolbar(),
-      "|",
-      "undo",
-      "redo",
-      "edit-mode",
-      "preview",
       {
         name: "note-outline",
         tip: "大纲",
@@ -1249,6 +1244,11 @@ function mount(request) {
           if (ready) setOutline(!$("#editor").classList.contains("outline-open"));
         },
       },
+      "|",
+      "undo",
+      "redo",
+      "edit-mode",
+      "preview",
       "fullscreen",
     ],
     upload: { handler: upload, accept: "image/png,image/jpeg,image/webp" },
