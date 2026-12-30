@@ -31,6 +31,8 @@
 ## 分享
 ![Snipaste_2026-12-28_18-18-52.png](https://pichost.saboriman-note.com/2026/12/s4LmpFl1KHy0.png)
 
+AI助手
+![Snipaste_2026-12-30_18-48-01.png](https://pichost.saboriman-note.com/2026/12/clC6E4S5ufjq.png)
 
 ## 快速部署
 
