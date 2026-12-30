@@ -104,6 +104,9 @@ const readerOps = new Set([
 const { hosts, settings, initSettings, updateSettings, testUpload, sendImage } =
   await import("./images.mjs");
 await initSettings(secret);
+const { initAI, aiInfo, saveAI, prepareAI, generateAI, thread, moveThreads } =
+  await import("./ai.mjs");
+await initAI(secret);
 const sessions = new Map(),
   attempts = new Map(),
   id = () => randomBytes(32).toString("hex");
@@ -295,7 +298,20 @@ async function api(req, res, op, q, file) {
     check(q.prefs !== undefined);
     return pluginSettings(q.version, q.prefs);
   }
-  if (op === "settings") return { ...settings(), readers: [...readers.keys()] };
+  if (op === "ai/info") return aiInfo();
+  if (op === "ai/save") return saveAI(q, secret);
+  if (op === "ai/thread" || op === "ai/generate") {
+    const token = req.headers["x-unlock-token"];
+    if (op === "ai/generate" && q.action === "test") return prepareAI(q, s);
+    const privateDoc = await operate("ai/scope", q, s, token);
+    if (op === "ai/thread") {
+      check(!privateDoc, 403, "加密文档不保存对话");
+      return thread(q, secret);
+    }
+    return prepareAI(q, s, privateDoc ? token : undefined);
+  }
+  if (op === "settings")
+    return { ...settings(), ai: aiInfo(), readers: [...readers.keys()] };
   if (op === "settings/save") return updateSettings(q, secret);
   if (op === "settings/test") {
     check(q.version === settings().version, 409, "设置已变更，请重新打开设置");
@@ -323,6 +339,15 @@ async function api(req, res, op, q, file) {
   }
   recover();
   const result = await operate(op, q, s, token, req.headers["if-match"]);
+  if (["encrypt", "delete", "rename"].includes(op)) {
+    await moveThreads(
+      q.path,
+      op === "rename" ? result.path : null,
+      secret,
+    ).catch(() => {
+      result.historyWarning = true;
+    });
+  }
   if (op === "unlock") attempts.delete(rate);
   if (op === "images") {
     check(!result || (settings().privateUpload && q.confirm === "yes"), 403);
@@ -402,6 +427,12 @@ const server = http.createServer(async (req, res) => {
         check(false);
       }
       let result = await serial(() => api(req, res, op, q, file));
+      if (op === "ai/generate") {
+        const controller = new AbortController();
+        res.once("close", () => controller.abort());
+        if (res.destroyed) return;
+        result = await generateAI(result, controller.signal);
+      }
       if (op === "images") result = await sendImage(result.image);
       if (op === "settings/test") result = await testUpload();
       return res.end(JSON.stringify(result));
@@ -419,6 +450,7 @@ const server = http.createServer(async (req, res) => {
       "/share": "public/share.html",
       "/share.js": "public/share.js",
       "/render.js": "public/render.js",
+      "/ai.js": "public/ai.js",
       "/app.js": "public/app.js",
       "/plugins.js": "public/plugins.js",
       "/style.css": "public/style.css",

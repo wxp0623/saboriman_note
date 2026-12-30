@@ -7,3 +7,5 @@
 !public/**
 !images.mjs
 !providers.mjs
+
+!ai.mjs

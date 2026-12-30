@@ -37,15 +37,19 @@ function run(fn) {
     }
   };
 }
-async function api(op, data, tag) {
+async function api(op, data, tag, signal) {
   const headers = {
     "X-CSRF-Token": auth?.csrfToken || "",
-    "X-Unlock-Token": grant?.token || "",
+    "X-Unlock-Token":
+      op === "ai/generate" && !inside(doc?.path || "")
+        ? ""
+        : grant?.token || "",
   };
   if (tag) headers["If-Match"] = tag;
   if (data && !(data instanceof FormData))
     headers["Content-Type"] = "application/json";
   const response = await fetch("/api/v1/" + op, {
+    signal,
     method: tag && op === "files" ? "PUT" : data ? "POST" : "GET",
     headers,
     body: data instanceof FormData ? data : JSON.stringify(data),
@@ -57,6 +61,7 @@ async function api(op, data, tag) {
       clearPrivate();
     throw Object.assign(Error(out.message), { code: response.status });
   }
+  if (out.historyWarning) tell("文档已更新，但 AI 对话未同步");
   return out;
 }
 // 所有原生弹窗共用遮罩关闭行为，保留各自的 cancel 和 close 清理逻辑。
@@ -186,6 +191,7 @@ const readerOutline = createPreviewOutline(
 );
 function destroy(keepOpening = false) {
   if ($("#document")) readerOutline.clear();
+  noteAI.detach(keepOpening);
   notePlugins.clear();
   $("#tool-popup").hidePopover();
   $("#tool-dialog").close();
@@ -398,6 +404,7 @@ function applyPathChange(item, path, result) {
     doc.path = moved(doc.path);
     if (result.etag && inside(doc.path)) doc.etag = result.etag;
   }
+  noteAI.moved(moved);
   for (const tab of documents) tab.path = moved(tab.path);
   parent = moved(parent);
   selected = moved(selected);
@@ -842,6 +849,9 @@ async function removeItem(item) {
       const result = await api("delete", { path, digest: info.digest });
       if (!auth) return;
       const removed = (p) => p === path || p?.startsWith(path + "/");
+      if (grant?.chats)
+        for (const path of grant.chats.keys())
+          if (removed(path)) grant.chats.delete(path);
       documents = documents.filter((tab) => !removed(tab.path));
       if (removed(doc?.path)) destroy();
       if (grant?.path === path) {
@@ -1225,6 +1235,7 @@ function mount(request) {
       "table",
       "|",
       ...notePlugins.toolbar(),
+      noteAI.toolbar(),
       "|",
       "undo",
       "redo",
@@ -1262,6 +1273,7 @@ function mount(request) {
       stats();
       status("已保存");
       if (!opening) editor.focus();
+      noteAI.mounted();
     },
   });
 }
@@ -1790,7 +1802,9 @@ passwordForm.onsubmit = async (event) => {
   }
 };
 function panel(id) {
-  const independent = ["password-panel", "reader-panel"].includes(id);
+  const independent = ["password-panel", "reader-panel", "ai-panel"].includes(
+    id,
+  );
   hide("#settings-form > .actions", independent);
   hide("#settings-message", independent);
   if (id !== "reader-panel") clearReaderForm();
@@ -1819,6 +1833,7 @@ $("#settings").onclick = run(async () => {
   applyUpload(info);
   settingsForm.reset();
   populateReaders(info.readers);
+  noteAI.settings(info.ai);
   notePlugins.settings();
   $("#host-enabled").checked = info.enabled;
   $("#host-private").checked = info.privateUpload;
@@ -1847,6 +1862,7 @@ $("#settings").onclick = run(async () => {
 $("#settings-close").onclick = $("#settings-cancel").onclick = () =>
   preferences.close();
 preferences.onclose = () => {
+  noteAI.clearSettings();
   clearReaderForm();
   clearPasswordForm();
   $("#host-token").value = "";

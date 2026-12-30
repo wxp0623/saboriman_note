@@ -321,6 +321,13 @@ const settingsFile = path.join(internal, "upload-settings.age");
 export function uploadSettings(password, value) {
   return encryptedSettings(settingsFile, password, value);
 }
+export function aiSettings(password, value) {
+  return encryptedSettings(
+    path.join(internal, "ai-settings.age"),
+    password,
+    value,
+  );
+}
 export function readerSettings(password, value) {
   return encryptedSettings(
     path.join(internal, "reader-accounts.age"),
@@ -328,15 +335,23 @@ export function readerSettings(password, value) {
     value,
   );
 }
-async function encryptedSettings(settingsFile, password, value) {
+export function aiHistory(password, value) {
+  return encryptedSettings(
+    path.join(internal, "ai-history.age"),
+    password,
+    value,
+    5 * MB,
+  );
+}
+async function encryptedSettings(settingsFile, password, value, limit = 65536) {
   check(stat(internal).isDirectory());
   const existing = fs.existsSync(settingsFile)
-    ? raw(settingsFile, 65536)
+    ? raw(settingsFile, limit)
     : null;
   if (value === undefined)
     return existing ? JSON.parse(await open(existing, password, false)) : null;
   const encrypted = await seal(Buffer.from(JSON.stringify(value)), password);
-  check(encrypted.length <= 65536, 400, "设置数据超出容量");
+  check(encrypted.length <= limit, 400, "设置数据超出容量");
   check(stat(internal).isDirectory());
   write(settingsFile, encrypted, existing && hash(existing));
 }
@@ -892,6 +907,10 @@ export async function operate(op, q, session, token, tag) {
       recover();
     }
     return {};
+  }
+  if (op === "ai/scope") {
+    check(!dir);
+    return !!vault;
   }
   const sharing = ["share/status", "share/create", "share/revoke"].includes(op);
   check(!sharing || !vault, 403, "加密文档不能分享");

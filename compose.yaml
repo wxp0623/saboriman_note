@@ -3,6 +3,8 @@ services:
     build: .
     image: local/saboriman-note
     user: "${APP_USER:-node}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${HOST_IP:-127.0.0.1}:${HOST_PORT:-8080}:8080"
     environment:

@@ -17,6 +17,8 @@ const files = [
   "package-lock.json",
   "scripts/package-source.mjs",
   "server.mjs",
+  "ai.mjs",
+  "public/ai.js",
   "images.mjs",
   "providers.mjs",
   "storage.mjs",

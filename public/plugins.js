@@ -772,6 +772,8 @@ const notePlugins = (() => {
     validateSettings,
     save: savePrefs,
     toolbar,
+    remember,
+    insert,
     backlinks,
     decorate,
     clear() {

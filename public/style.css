@@ -1438,3 +1438,369 @@ main.reference #document :is(h1, h2, h3, h4, h5, h6) {
 #pic-options input {
   min-width: 0;
 }
+#preferences #ai-provider {
+  width: min(55%, 240px);
+}
+#ai-panel .field {
+  min-width: 0;
+}
+#reading-area:has(#ai-dock:not([hidden])) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+#ai-dock {
+  position: relative;
+  flex: none;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  min-height: 0;
+  overflow: auto;
+}
+.ai-bar,
+.ai-row,
+.ai-bar strong,
+#ai-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ai-bar {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.ai-bar strong {
+  margin-right: auto;
+  font-size: 15px;
+}
+.ai-bar strong svg {
+  color: var(--accent);
+}
+#ai-dock button {
+  padding: 6px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+#ai-feed {
+  flex: 1;
+  min-height: 100px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 15px;
+  overflow-wrap: anywhere;
+}
+#ai-chat:empty::before {
+  content: "可同时提出多项要求，或选中正文后只修改选区。";
+  color: var(--sub);
+}
+#ai-chat > p,
+.ai-change pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  line-height: 1.65;
+  font: inherit;
+}
+#ai-chat > p {
+  margin: 0 0 10px 10%;
+  padding: 10px 13px;
+  background: var(--hover);
+  border-radius: 12px 12px 3px 12px;
+}
+#ai-dock details {
+  margin: 0 0 15px;
+  color: var(--sub);
+}
+#ai-chat summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+#ai-chat summary::-webkit-details-marker {
+  display: none;
+}
+#ai-chat summary:hover,
+#ai-chat summary:focus-visible {
+  background: var(--hover);
+}
+.ai-excerpt {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-expand,
+.ai-fold {
+  color: var(--accent);
+  font-weight: 600;
+}
+#ai-chat details[open] .ai-expand,
+#ai-chat details:not([open]) .ai-fold {
+  display: none;
+}
+#ai-chat details[open] .ai-excerpt {
+  font-size: 0;
+}
+#ai-chat details[open] .ai-excerpt::after {
+  content: "AI 回复";
+  font-size: 13px;
+}
+main > article:has(#ai-dock.sliding) {
+  overflow: clip;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #ai-reopen:not([hidden]) {
+    animation: ai-tab-enter 150ms ease-out;
+  }
+}
+@keyframes ai-tab-enter {
+  from {
+    opacity: 0;
+    translate: 12px 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+#ai-reopen {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid var(--line);
+  border-right: 0;
+  border-radius: 12px 0 0 12px;
+  padding: 10px 7px;
+  background: var(--pale);
+  color: var(--accent);
+  font-weight: 650;
+  font-size: 12px;
+  box-shadow: 0 2px 9px #0001;
+}
+#ai-reopen:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+#ai-reopen.unread::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg);
+}
+.ai-answer {
+  margin: 6px 0 14px;
+  color: var(--ink);
+}
+#ai-preview {
+  display: grid;
+  gap: 10px;
+}
+.ai-row {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.ai-row strong,
+#ai-model-name {
+  margin-right: auto;
+}
+.ai-change {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.ai-change pre {
+  padding: 9px 12px;
+  font-family: monospace;
+}
+.ai-change .remove {
+  background: color-mix(in srgb, #ee4444 15%, var(--bg));
+  border-left: 3px solid #d64f4f;
+}
+.ai-change .add {
+  background: color-mix(in srgb, #26bb68 16%, var(--bg));
+  border-left: 3px solid #239d5b;
+}
+.ai-change .ai-row {
+  padding: 4px 6px;
+}
+#ai-decisions {
+  position: sticky;
+  bottom: 0;
+  padding: 8px 0;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+#ai-form {
+  padding: 12px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 7px;
+}
+#ai-actions {
+  flex-wrap: wrap;
+  gap: 3px;
+}
+#ai-actions button,
+#ai-scope {
+  background: var(--pale);
+}
+#ai-actions button:hover,
+#ai-actions [aria-pressed="true"] {
+  background: var(--hover);
+  color: var(--accent);
+}
+#ai-scope {
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#ai-dock textarea {
+  display: block;
+  line-height: 1.6;
+  resize: vertical;
+  max-height: 36dvh;
+}
+#ai-instruction {
+  height: 86px;
+}
+#ai-result {
+  height: 25dvh;
+  font-family: monospace;
+}
+#ai-notice,
+#ai-model-name,
+#ai-status {
+  color: var(--sub);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+#ai-model-name {
+  max-width: 45%;
+}
+#ai-status:empty {
+  display: none;
+}
+#ai-status {
+  color: var(--ink);
+}
+#ai-panel .actions {
+  flex-wrap: wrap;
+}
+#ai-panel small {
+  color: var(--ink);
+}
+
+#ai-dock.overlay {
+  position: absolute;
+  top: 48px;
+  bottom: 0;
+  right: 0;
+  z-index: 14;
+  box-shadow: -6px 0 24px #0001;
+}
+#ai-splitter {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 8px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+}
+#ai-splitter::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 45%;
+  width: 3px;
+  height: 10%;
+  border-radius: 3px;
+  background: var(--line);
+}
+#ai-splitter:is(:hover, :focus-visible, .dragging)::before {
+  top: 0;
+  height: 100%;
+  background: var(--accent);
+}
+.ai-answer {
+  line-height: 1.7;
+  font-size: 14px;
+}
+.ai-answer :is(h1, h2, h3, h4, h5, h6) {
+  line-height: 1.4;
+  margin: 1em 0 0.45em;
+  font-size: 1.08em;
+}
+.ai-answer h1 {
+  font-size: 1.4em;
+}
+.ai-answer h2 {
+  font-size: 1.22em;
+}
+.ai-answer :is(p, ol, ul, pre, blockquote, table) {
+  margin: 0.65em 0;
+}
+.ai-answer :is(ul, ol) {
+  padding-left: 1.55em;
+}
+.ai-answer :is(pre, code) {
+  background: var(--pale);
+  border-radius: 5px;
+  font-size: 0.94em;
+}
+.ai-answer pre {
+  padding: 10px;
+  overflow: auto;
+}
+.ai-answer :not(pre) > code {
+  padding: 2px 4px;
+}
+.ai-answer a {
+  color: var(--link, var(--accent));
+  text-decoration: underline;
+}
+.ai-answer blockquote {
+  border-left: 3px solid var(--accent);
+  padding-left: 10px;
+  color: var(--sub);
+}
+.ai-answer table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.ai-answer :is(th, td) {
+  border: 1px solid var(--line);
+  padding: 5px 7px;
+}
+.ai-answer th {
+  background: var(--accent);
+  color: white;
+}
+.ai-answer img {
+  max-width: 100%;
+}
+.ai-answer hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}

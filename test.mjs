@@ -1602,6 +1602,10 @@ test(
           "settings",
           "settings/save",
           "settings/readers",
+          "ai/info",
+          "ai/thread",
+          "ai/save",
+          "ai/generate",
           "settings/password",
           "plugins",
           "plugins/save",
@@ -1876,4 +1880,429 @@ test("全文搜索仅遍历选定顶级目录，保留完整路径", async () =>
   );
   for (const scope of ["..", "范围/../", "外.md", "不存在"])
     await assert.rejects(operate("search", { ...q, scope }, s));
+});
+test("AI 服务配置、密钥隔离与加密文档确认", async () => {
+  const { saveAI, aiInfo, prepareAI } = await import("./ai.mjs");
+  const secret = randomUUID(),
+    key = randomUUID();
+  const active = await saveAI(
+    {
+      version: aiInfo().version,
+      provider: "deepseek",
+      enabled: true,
+      model: "test",
+      base: "https://api.deepseek.com",
+      key,
+      clearKey: false,
+    },
+    secret,
+  );
+  assert(!JSON.stringify(active).includes(key));
+  assert(
+    !fs.readFileSync(root + "/.vditor-internal/ai-settings.age").includes(key),
+  );
+  const restarted = await import("./ai.mjs?restart");
+  await restarted.initAI(secret);
+  assert.deepEqual(restarted.aiInfo(), active);
+  await assert.rejects(
+    saveAI(
+      {
+        version: active.version,
+        provider: "deepseek",
+        enabled: true,
+        model: "demo",
+        base: "https://other.example.org",
+        key: "",
+        clearKey: false,
+      },
+      secret,
+    ),
+    { status: 400 },
+  );
+  const q = {
+    version: active.version,
+    action: "write",
+    instruction: "项目计划",
+    content: "不发送旧文档",
+  };
+  assert(!JSON.stringify(prepareAI(q, s).messages).includes(q.content));
+  const locked = { keys: new Map([["token", {}]]) };
+  assert.throws(() => prepareAI(q, locked, "token"), { status: 403 });
+  assert.throws(() => prepareAI({ ...q, confirm: true }, locked, "wrong"), {
+    status: 423,
+  });
+  const req = prepareAI(
+    { ...q, action: "organize", confirm: true },
+    locked,
+    "token",
+  );
+  assert(req.messages[1].content.includes(q.content));
+  assert.equal(req.key, key);
+});
+test(
+  "AI 侧栏多轮对话、局部审阅、选区、撤销和上锁清理",
+  { skip: !process.env.CHROME },
+  async () => {
+    const { createServer } = await import("node:http");
+    const dir = fs.mkdtempSync(root + "/ai-");
+    const key = randomUUID(),
+      calls = [];
+    const mock = createServer(async (req, res) => {
+      let data = "";
+      req.setEncoding("utf8");
+      for await (const chunk of req) data += chunk;
+      const input = JSON.parse(data);
+      calls.push({ url: req.url, auth: req.headers.authorization, input });
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content:
+                  [
+                    "OK",
+                    "## 起草",
+                    "## 新增",
+                    "新标题\n\n中段\n\n新结论",
+                    "只替换这里",
+                    "[[回答]]## 可以继续\n\n- **重点**\n\n| 名称 | 内容 |\n| --- | --- |\n| A | B |\n\n```js\nlet a = 1;\n```\n\n<button id=bad>bad</button>",
+                    "## 插入内容",
+                    "摘要文字",
+                  ][calls.length - 1] || "修改稿",
+              },
+              finish_reason: "stop",
+            },
+          ],
+        }),
+      );
+    });
+    await new Promise((resolve) => mock.listen(0, "127.0.0.1", resolve));
+    const file = dir + "/.hash";
+    fs.writeFileSync(
+      file,
+      await hash(password, {
+        memoryCost: 65536,
+        timeCost: 3,
+        parallelism: 1,
+        algorithm: 2,
+      }),
+    );
+    fs.writeFileSync(dir + "/计划.md", "原始内容\n\n中段\n\n原始内容");
+    fs.writeFileSync(dir + "/其他.md", "另一个文档");
+    await operate(
+      "files",
+      { parent: dir.slice(root.length + 1), name: "私有.md", password },
+      s,
+    );
+    const url = "http://127.0.0.1:18946";
+    const child = spawn(process.execPath, ["server.mjs"], {
+      env: {
+        ...process.env,
+        NOTES_ROOT: dir,
+        LOGIN_HASH_FILE: file,
+        PORT: 18946,
+        PUBLIC_ORIGIN: url,
+      },
+      stdio: "inherit",
+    });
+    let browser;
+    try {
+      for (let i = 0; i < 60; i++) {
+        try {
+          if ((await fetch(url + "/health")).ok) break;
+        } catch {}
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      browser = await chromium.launch({
+        ignoreDefaultArgs: ["--hide-scrollbars"],
+        executablePath: process.env.CHROME,
+      });
+      const page = await browser.newPage();
+      page.setDefaultTimeout(7000);
+      page.on("pageerror", (e) => console.error(e.message));
+      await page.goto(url);
+      await page.fill("#password", password);
+      await page.click("#signin .primary");
+      await page.click('nav [title="计划.md"]');
+      await page.waitForSelector(".vditor-ir [contenteditable=true]");
+      const button = '#editor [data-type="ai"]';
+      await page.click(button);
+      await page.click("#confirmation .primary");
+      await page.selectOption("#ai-provider", "ollama");
+      await page.fill(
+        "#ai-base",
+        "http://127.0.0.1:" + mock.address().port + "/v1",
+      );
+      await page.fill("#ai-key", key);
+      await page.check("#ai-enabled");
+      await page.click("#ai-panel .primary");
+      await page.waitForSelector('#ai-panel small:has-text("已保存")');
+      assert.equal(await page.inputValue("#ai-key"), "");
+      await page.click("#ai-test");
+      await page.click("#confirmation .primary");
+      await page.waitForSelector('#ai-panel small:has-text("连接成功")');
+      await page.click("#settings-close");
+      await page.click(button);
+      const waitForDock = () =>
+        page.waitForSelector("#ai-dock:not(.sliding):not([hidden])");
+      await waitForDock();
+      const splitter = page.locator("#ai-splitter");
+      const dockWidth = async () =>
+        page.locator("#ai-dock").evaluate((el) => el.offsetWidth);
+      const originalWidth = await dockWidth();
+      const grip = await splitter.boundingBox();
+      await page.mouse.move(grip.x + 3, grip.y + 80);
+      await page.mouse.down();
+      await page.mouse.move(grip.x - 97, grip.y + 80, { steps: 8 });
+      await page.mouse.up();
+      assert.equal(await dockWidth(), originalWidth + 100);
+      await page.reload();
+      await page.click('nav [title="计划.md"]');
+      await page.waitForSelector(".vditor-ir [contenteditable=true]");
+      await page.click(button);
+      await waitForDock();
+      assert.equal(await dockWidth(), originalWidth + 100);
+      await splitter.press("ArrowRight");
+      assert.equal(await dockWidth(), originalWidth + 84);
+      await splitter.dblclick();
+      assert.equal(await dockWidth(), originalWidth);
+      await page.fill("#ai-instruction", "未发送的要求");
+      await page.click("#ai-close");
+      await page.waitForSelector("#ai-dock.sliding");
+      await page.keyboard.press("Alt+Shift+k");
+      await waitForDock();
+      assert.equal(await page.isVisible("#ai-reopen"), false);
+      assert.equal(
+        await page.locator("#ai-dock").evaluate((el) => el.inert),
+        false,
+      );
+      // 收起侧栏和显示快捷入口是连续两段动画，逐帧检查页面尺寸。
+      const checkCollapse = async () => {
+        const overflow = await page.evaluate(async () => {
+          const root = document.documentElement;
+          const frames = [];
+          document.querySelector("#ai-close").click();
+          do {
+            await new Promise(requestAnimationFrame);
+            frames.push([
+              root.scrollWidth - root.clientWidth,
+              root.scrollHeight - root.clientHeight,
+            ]);
+          } while (
+            document.querySelector("#ai-reopen").hidden ||
+            document.querySelector("#ai-reopen").getAnimations().length
+          );
+          return [0, 1].map((i) => Math.max(...frames.map((f) => f[i])));
+        });
+        assert.deepEqual(overflow, [0, 0]);
+      };
+      await checkCollapse();
+      await page.click("#ai-reopen");
+      assert.equal(await page.inputValue("#ai-instruction"), "未发送的要求");
+      await page.keyboard.press("Alt+Shift+k");
+      await page.waitForSelector("#ai-reopen");
+      await page.keyboard.press("Alt+Shift+k");
+      await waitForDock();
+      await page.click('[data-task="write"]');
+      assert.equal(
+        await page.getAttribute('[data-task="write"]', "aria-pressed"),
+        "true",
+      );
+      await page.fill("#ai-instruction", "写一份计划");
+      await page.click("#ai-generate");
+      await page.waitForFunction(
+        () =>
+          !document.querySelector("#ai-preview").hidden ||
+          document.querySelector("#ai-status").textContent !== "正在生成…",
+      );
+      assert(
+        await page.isVisible("#ai-preview"),
+        await page.innerText("#ai-status"),
+      );
+      assert.equal(calls[1].url, "/v1/chat/completions");
+      assert.equal(calls[1].auth, "Bearer " + key);
+      assert(!JSON.stringify(calls[1].input).includes("原始内容"));
+      assert(!fs.readFileSync(dir + "/计划.md", "utf8").includes("起草"));
+      await page.click("#ai-reject");
+      await page.click('[data-task="append"]');
+      await page.click("#ai-generate");
+      await page.waitForSelector("#ai-preview");
+      assert(calls[2].input.messages.at(-1).content.includes("原始内容"));
+      assert.equal(calls[2].input.messages[2].content, "## 起草");
+      await page.click("#ai-apply");
+      await page.click("#save");
+      await page.waitForSelector('#status:has-text("已保存")');
+      assert.match(
+        fs.readFileSync(dir + "/计划.md", "utf8"),
+        /中段[\s\S]+新增/,
+      );
+      await page.click("#ai-undo");
+      const value = () => page.evaluate(() => editor.getValue());
+      assert(!(await value()).includes("新增"));
+      await page.fill("#ai-instruction", "重写标题，补充结论并整理");
+      await page.click("#ai-generate");
+      await page.waitForSelector("#ai-preview");
+      assert.equal(await page.locator(".ai-change").count(), 2);
+      await page.click(".ai-change:first-child button:last-child");
+      await page.click("#ai-reject");
+      assert.match(await value(), /^新标题[\s\S]+原始内容/);
+      await page.click("#ai-undo");
+      await page.evaluate(() => {
+        const field = editor.vditor.ir.element;
+        const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
+        let n, found;
+        while ((n = walker.nextNode()))
+          if (n.data.includes("原始内容")) found = n;
+        const r = document.createRange();
+        r.setStart(found, 0);
+        r.setEnd(found, 4);
+        getSelection().removeAllRanges();
+        getSelection().addRange(r);
+        field.dispatchEvent(new Event("pointerup", { bubbles: true }));
+      });
+      await page.waitForSelector("#ai-scope");
+      await page.fill("#ai-instruction", "改写这段");
+      await page.click("#ai-generate");
+      await page.waitForSelector("#ai-preview");
+      assert.equal(calls[4].input.messages.length, 2);
+      assert.equal(
+        JSON.parse(calls[4].input.messages[1].content).原文,
+        "原始内容",
+      );
+      await page.click("#ai-apply");
+      assert.match(await value(), /^原始内容[\s\S]+只替换这里/);
+      await page.fill("#ai-instruction", "还能补充什么？");
+      await page.keyboard.press("Enter");
+      await page.waitForSelector('.ai-answer:visible:has-text("可以继续")');
+      assert(!(await page.isVisible("#ai-preview")));
+      assert(!(await value()).includes("可以继续"));
+      const answer = page.locator(".ai-answer:visible");
+      assert.equal(await answer.locator("h2").innerText(), "可以继续");
+      assert.equal(await answer.locator("li strong").innerText(), "重点");
+      assert.equal(await answer.locator("table td").first().innerText(), "A");
+      assert.match(await answer.locator("pre code").innerText(), /let a/);
+      assert.equal(await answer.locator("button,#bad").count(), 0);
+      assert.match(
+        await page.locator("#ai-chat summary").first().innerText(),
+        /起草/,
+      );
+      await page.locator("#ai-chat summary").first().click();
+      await page.waitForSelector(
+        '#ai-chat details:first-of-type h2:has-text("起草")',
+      );
+      await page.click('nav [title="其他.md"]');
+      await page.waitForSelector("#ai-dock");
+      await page.waitForFunction(
+        () =>
+          doc?.path === "其他.md" && !document.querySelector("#ai-dock").hidden,
+      );
+      assert.equal(await page.locator("#ai-chat p").count(), 0);
+      await page.click('nav [title="计划.md"]');
+      await page.waitForSelector('#ai-chat p:has-text("改写这段")');
+      assert(
+        !fs
+          .readFileSync(dir + "/.vditor-internal/ai-history.age")
+          .includes("改写这段"),
+      );
+      await page.click(".vditor-ir [contenteditable=true]");
+      await page.keyboard.press("Control+End");
+      await page.click('[data-task="append"]');
+      await page.click("#ai-generate");
+      await page.waitForSelector("#ai-preview");
+      await page.click("#ai-insert");
+      assert.match(await value(), /只替换这里[\s\S]*插入内容/);
+      await page.click(".vditor-ir [contenteditable=true]");
+      await page.keyboard.press("Control+End");
+      await page.keyboard.insertText("手动修改");
+      await page.click("#ai-undo");
+      assert((await value()).includes("手动修改"));
+      await page.click('[data-task="summary"]');
+      await page.click("#ai-generate");
+      await page.click("#ai-close");
+      await page.waitForSelector("#ai-reopen.unread");
+      await page.click("#ai-reopen");
+      assert.equal(await page.locator("#ai-reopen.unread").count(), 0);
+      await page.waitForSelector('.ai-answer:visible:has-text("摘要文字")');
+      await page.setViewportSize({ width: 390, height: 720 });
+      await waitForDock();
+      await checkCollapse();
+      await page.click("#ai-reopen");
+      await waitForDock();
+      await page.waitForSelector('.ai-answer:visible:has-text("摘要文字")');
+      assert(
+        await page
+          .locator("#ai-dock")
+          .evaluate(
+            (el) =>
+              el.scrollWidth <= el.clientWidth &&
+              el.getBoundingClientRect().right <= innerWidth,
+          ),
+      );
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.click("#ai-close");
+      assert.equal(await page.isVisible("#ai-dock"), false);
+      await page.click("#ai-reopen");
+      assert.equal(await page.locator("#ai-dock.sliding").count(), 0);
+      await page.click("#ai-clear-chat");
+      await page.click("#confirmation .primary");
+      await page.waitForSelector("#ai-chat p", { state: "detached" });
+      await page.click("#ai-close");
+      await page.waitForSelector("#ai-dock", { state: "hidden" });
+      if (!(await page.isVisible("aside"))) await page.click("#menu");
+      await page.click('nav [title="私有.md"]');
+      await page.fill("#modal [name=password]", password);
+      await page.click("#modal .primary");
+      await page.waitForSelector("#lock");
+      await page.waitForSelector(".vditor-ir [contenteditable=true]");
+      await page.click(button);
+      await page.fill("#ai-instruction", "机密对话");
+      await page.click("#ai-generate");
+      await page.click('#confirmation [value="cancel"]');
+      assert.equal(calls.length, 8);
+      const historyFile = dir + "/.vditor-internal/ai-history.age",
+        prior = fs.readFileSync(historyFile);
+      await page.click("#ai-generate");
+      await page.click("#confirmation .primary");
+      await page.waitForSelector("#ai-preview");
+      assert.deepEqual(fs.readFileSync(historyFile), prior);
+      await page.click("#lock");
+      await page.click("#confirmation .primary");
+      await page.waitForSelector("#ai-dock", { state: "hidden" });
+      assert.equal(await page.innerText("#ai-chat"), "");
+      assert.equal(await page.inputValue("#ai-instruction"), "");
+    } finally {
+      await browser?.close();
+      child.kill();
+      mock.close();
+    }
+  },
+);
+
+test("AI 对话重启恢复、并发校验与目录迁移", async () => {
+  const secret = randomUUID(),
+    history = await import("./ai.mjs?threads");
+  const q = {
+    path: "旧目录/文档.md",
+    action: "add",
+    version: null,
+    turn: { question: "整理", answer: "修订稿" },
+  };
+  const saved = await history.thread(q, secret);
+  await assert.rejects(history.thread(q, secret), { status: 409 });
+  const restarted = await import("./ai.mjs?threadsReload");
+  assert.deepEqual(
+    await restarted.thread({ ...q, action: "load" }, secret),
+    saved,
+  );
+  await restarted.moveThreads("旧目录", "新目录", secret);
+  assert.equal(
+    (await restarted.thread({ ...q, action: "load" }, secret)).turns.length,
+    0,
+  );
+  const moved = { path: "新目录/文档.md", action: "load" };
+  assert.deepEqual(await restarted.thread(moved, secret), saved);
+  await restarted.moveThreads("新目录", null, secret);
+  assert.equal((await restarted.thread(moved, secret)).turns.length, 0);
 });

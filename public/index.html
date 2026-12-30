@@ -24,6 +24,7 @@
     <script defer src="/export.js"></script>
     <script defer src="/app.js"></script>
     <script defer src="/plugins.js"></script>
+    <script defer src="/ai.js"></script>
   </head>
   <body>
     <section id="login" hidden>
@@ -181,6 +182,96 @@
         </section>
         <div id="reading-area">
           <div id="editor" hidden></div>
+          <button
+            id="ai-reopen"
+            hidden
+            type="button"
+            title="展开 AI 助手（Alt + Shift + K）"
+            aria-label="展开 AI 助手"
+            aria-controls="ai-dock"
+            aria-keyshortcuts="Alt+Shift+K"
+          >
+            <i data-lucide="sparkles"></i>AI
+          </button>
+          <section id="ai-dock" hidden aria-label="AI 助手">
+            <div
+              id="ai-splitter"
+              role="separator"
+              tabindex="0"
+              aria-label="调整 AI 助手宽度"
+              aria-controls="ai-dock"
+              aria-orientation="vertical"
+              title="拖动调整助手宽度，双击恢复默认"
+            ></div>
+            <div class="ai-bar">
+              <strong><i data-lucide="sparkles"></i> AI 助手</strong>
+              <button id="ai-undo" title="撤销上次 AI 修改" disabled>
+                <i data-lucide="undo-2"></i>撤销
+              </button>
+              <button
+                id="ai-clear-chat"
+                title="清空本篇对话"
+                aria-label="清空本篇对话"
+              >
+                <i data-lucide="trash-2"></i>
+              </button>
+              <button id="ai-close" title="收起助手" aria-label="收起助手">
+                <i data-lucide="panel-right-close"></i>
+              </button>
+            </div>
+            <div id="ai-feed">
+              <div id="ai-chat"></div>
+              <div id="ai-preview" hidden>
+                <div class="ai-row">
+                  <strong id="ai-count"></strong
+                  ><button id="ai-edit">编辑草稿</button
+                  ><button id="ai-insert">插入光标处</button>
+                </div>
+                <textarea
+                  id="ai-result"
+                  hidden
+                  spellcheck="false"
+                  aria-label="编辑 Markdown 草稿"
+                ></textarea>
+                <div id="ai-diff"></div>
+                <div class="ai-row" id="ai-decisions">
+                  <button id="ai-reject">全部拒绝</button
+                  ><button class="primary" id="ai-apply">全部接受</button>
+                </div>
+              </div>
+            </div>
+            <form id="ai-form">
+              <div id="ai-status" role="status"></div>
+              <div id="ai-actions">
+                <button type="button" data-task="write">编写</button>
+                <button type="button" data-task="append">续写</button>
+                <button type="button" data-task="organize">整理</button>
+                <button type="button" data-task="polish">润色</button>
+                <button type="button" data-task="summary">总结</button>
+              </div>
+              <button
+                type="button"
+                id="ai-scope"
+                hidden
+                title="取消选区，仅使用全文"
+              ></button>
+              <textarea
+                id="ai-instruction"
+                maxlength="8000"
+                aria-label="输入要求"
+                placeholder="例如，补充验收标准，整理章节，再写一段摘要"
+              ></textarea>
+              <div id="ai-notice"></div>
+              <div class="ai-row">
+                <span id="ai-model-name"></span
+                ><button type="button" id="ai-retry" hidden>重新生成</button
+                ><button id="ai-stop" type="button" hidden>停止</button
+                ><button id="ai-generate" class="primary">
+                  发送<i data-lucide="arrow-up"></i>
+                </button>
+              </div>
+            </form>
+          </section>
           <div id="contents" role="navigation" aria-label="文档大纲" hidden>
             <b>文档大纲</b>
             <div id="sections"></div>
@@ -279,6 +370,9 @@
         <div class="settings-tabs">
           <button type="button" data-panel="host-panel" aria-pressed="true">
             <i data-lucide="image-up"></i>图片上传
+          </button>
+          <button type="button" data-panel="ai-panel" aria-pressed="false">
+            <i data-lucide="sparkles"></i>AI 写作
           </button>
           <button type="button" data-panel="editor-panel" aria-pressed="false">
             <i data-lucide="sliders-horizontal"></i>编辑器
@@ -430,6 +524,53 @@
         <div class="actions">
           <button type="button" id="settings-cancel">取消</button
           ><button class="primary">保存设置</button>
+        </div>
+      </form>
+      <form id="ai-panel" hidden autocomplete="off">
+        <section>
+          <label>启用 AI 写作<input id="ai-enabled" type="checkbox" /></label>
+          <label
+            >服务<select id="ai-provider">
+              <option value="deepseek">DeepSeek</option>
+              <option value="ollama">Ollama</option>
+              <option value="openai">OpenAI（ChatGPT）</option>
+              <option value="custom">其他兼容接口</option>
+            </select></label
+          >
+          <p id="ai-hint"></p>
+          <label
+            >模型<input
+              id="ai-model"
+              class="field"
+              maxlength="160"
+              placeholder="模型名称"
+          /></label>
+          <label
+            >基础地址<input
+              id="ai-base"
+              class="field"
+              maxlength="2048"
+              placeholder="https://example.com/v1"
+          /></label>
+          <label
+            >API 密钥<input
+              id="ai-key"
+              class="field"
+              type="password"
+              autocomplete="new-password"
+              maxlength="2048"
+          /></label>
+          <label id="ai-clear-row"
+            >清除已保存的密钥<input id="ai-clear" type="checkbox"
+          /></label>
+          <p>
+            每个服务单独保存模型和密钥。生成时会将写作要求及所选操作需要的内容发送至上述服务，可能产生费用。
+          </p>
+        </section>
+        <small role="status"></small>
+        <div class="actions">
+          <button type="button" id="ai-test">测试连接</button
+          ><button class="primary">保存 AI 设置</button>
         </div>
       </form>
       <form id="password-panel" hidden>
