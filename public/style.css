@@ -948,7 +948,7 @@ aside footer button {
   padding: 7px;
 }
 #preferences {
-  width: min(460px, 94vw);
+  width: min(760px, 94vw);
   padding: 20px 24px;
   max-height: 92dvh;
 }
@@ -1069,9 +1069,6 @@ aside footer button {
   #preferences .settings-tabs button {
     font-size: 12px;
   }
-}
-#preferences:has(#plugin-panel:not([hidden])) {
-  width: min(580px, 94vw);
 }
 #plugin-panel .plugin-card {
   padding: 6px 0 10px;
